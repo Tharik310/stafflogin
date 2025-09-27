@@ -103,6 +103,8 @@ export async function GET(req: Request) {
         membershipBarcode: customer.membershipBarcode,
         membershipDetails: customer.isMembership ? { planName: 'Member', status: 'Active' } : null,
         gender: customer.gender || 'other',
+        dob: customer.dob, // Pass the date object directly
+        survey: customer.survey,
         loyaltyPoints: calculatedLoyaltyPoints,
         lastVisit: appointments.length > 0 ? (appointments[0] as any).appointmentDateTime : null,
         appointmentHistory: appointmentHistory // Use the newly formatted history
