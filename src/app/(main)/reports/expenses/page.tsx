@@ -2,8 +2,8 @@
 
 import React, { useState, useEffect, useMemo, Fragment, ElementType } from 'react';
 import { useSession } from 'next-auth/react';
-// --- MODIFICATION: Added startOfMonth and endOfMonth ---
-import { format, startOfMonth, endOfMonth } from 'date-fns';
+// --- MODIFICATION: Removed endOfMonth as it's no longer needed for the default view ---
+import { format, startOfMonth } from 'date-fns';
 import { Loader2, FileText, FileSpreadsheet, Eye, Banknote, ClipboardList, ArrowUpCircle, Tag, X } from 'lucide-react';
 import { toast, ToastContainer } from 'react-toastify';
 import 'react-toastify/dist/ReactToastify.css';
@@ -20,7 +20,7 @@ interface IExpense {
   paymentMethod: string; billUrl?: string;
 }
 
-// --- Reusable Components (Unchanged from your original code) ---
+// --- Reusable Components (Unchanged) ---
 const DashboardCard = ({ title, value, icon: Icon, colorClass, formatAsCurrency = false }: { title: string, value: string | number, icon: ElementType, colorClass: string, formatAsCurrency?: boolean }) => (
     <div className={`relative overflow-hidden rounded-xl p-5 text-white shadow-lg ${colorClass}`}>
         <div className="absolute -top-4 -right-4 h-24 w-24 rounded-full bg-white/20"></div>
@@ -77,9 +77,10 @@ export default function ExpensesReportPage() {
     const [filterPaymentMethod, setFilterPaymentMethod] = useState('all');
     const [filterFrequency, setFilterFrequency] = useState<'all' | 'Regular' | 'Once'>('all');
     
-    // --- MODIFICATION: Default date filters to the current month ---
-    const [filterStartDate, setFilterStartDate] = useState(format(startOfMonth(new Date()), 'yyyy-MM-dd'));
-    const [filterEndDate, setFilterEndDate] = useState(format(endOfMonth(new Date()), 'yyyy-MM-dd'));
+    // ✨ --- THIS IS THE FIX --- ✨
+    // Default the date filters to today's date.
+    const [filterStartDate, setFilterStartDate] = useState(format(new Date(), 'yyyy-MM-dd'));
+    const [filterEndDate, setFilterEndDate] = useState(format(new Date(), 'yyyy-MM-dd'));
 
     useEffect(() => {
         const fetchExpenses = async () => {
@@ -106,7 +107,7 @@ export default function ExpensesReportPage() {
         }
     }, [sessionStatus, session]);
 
-    // All memoized calculations are unchanged
+    // All memoized calculations and handlers remain unchanged, they will work correctly with the new default dates.
     const uniqueCategories = useMemo(() => [...new Set(allExpenses.map(e => e.category))], [allExpenses]);
     const uniquePaymentMethods = useMemo(() => [...new Set(allExpenses.map(e => e.paymentMethod))], [allExpenses]);
 
@@ -143,7 +144,6 @@ export default function ExpensesReportPage() {
 
     const reportTotal = useMemo(() => filteredExpenses.reduce((sum, exp) => sum + exp.amount, 0), [filteredExpenses]);
     
-    // All handler functions are unchanged
     const handleViewBill = (billUrl: string) => {
         const isSupported = billUrl.match(/\.(jpeg|jpg|gif|png|webp|pdf)$/i);
         if (isSupported) {
@@ -232,7 +232,6 @@ export default function ExpensesReportPage() {
             <div className="bg-white rounded-lg shadow-md border">
                 {hasPermission(userPermissions, PERMISSIONS.REPORT_EXPENSES_MANAGE) && (
                     <div className="p-4 flex justify-end items-center gap-3 border-b">
-                        {/* --- UI MODIFICATION: More attractive buttons --- */}
                         <button 
                             onClick={handleExportPDF} 
                             className="flex items-center justify-center gap-2 rounded-lg bg-red-50 px-4 py-2 text-sm font-semibold text-red-700 shadow-sm transition-all hover:bg-red-100 hover:shadow-md focus:outline-none focus:ring-2 focus:ring-red-500 focus:ring-offset-2"
@@ -266,7 +265,7 @@ export default function ExpensesReportPage() {
                         </thead>
                         <tbody className="divide-y divide-gray-200">
                             {filteredExpenses.length === 0 ? (
-                                <tr><td colSpan={6} className="p-10 text-center text-gray-500">No expenses found.</td></tr>
+                                <tr><td colSpan={6} className="p-10 text-center text-gray-500">No expenses found for the selected date.</td></tr>
                             ) : (
                                 filteredExpenses.map((exp) => (
                                     <tr key={exp._id} className="hover:bg-gray-50">

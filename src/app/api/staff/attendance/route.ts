@@ -1,17 +1,63 @@
+// FILE: src/app/api/staff/attendance/route.ts
+
 import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth/next';
 import { authOptions } from '@/lib/auth';
 import dbConnect from '@/lib/mongodb';
 import Attendance, { IAttendance } from '@/models/Attendance';
-import ShopSetting from '@/models/ShopSetting';
-import Staff from '@/models/staff';
+import Shift from '@/models/Shift';
 import TemporaryExit from '@/models/TemporaryExit';
-import { startOfMonth, endOfMonth } from 'date-fns';
+// ✅ MODIFICATION: Added 'format' to the import list to fix the error.
+import { startOfMonth, endOfMonth, format } from 'date-fns';
 import mongoose from 'mongoose';
-// ✅ MODIFICATION: Import your tenant helper function
 import { getTenantIdOrBail } from '@/lib/tenant';
 
 interface LeanExit { _id: mongoose.Types.ObjectId; [key: string]: any; }
+
+const parseTimeToMinutes = (timeStr: string): number => {
+    const trimmedTimeStr = timeStr.trim();
+    const match = trimmedTimeStr.match(/(\d{1,2}):?(\d{2})?\s*(AM|PM)/i);
+
+    if (!match) {
+        const timeParts24 = trimmedTimeStr.split(':');
+        const hours24 = parseInt(timeParts24[0], 10);
+        const minutes24 = parseInt(timeParts24[1] || '0', 10);
+        if (!isNaN(hours24) && !isNaN(minutes24)) {
+            return hours24 * 60 + minutes24;
+        }
+        return NaN;
+    }
+
+    let hours = parseInt(match[1], 10);
+    const minutes = parseInt(match[2] || '0', 10);
+    const period = match[3].toUpperCase();
+
+    if (period === 'PM' && hours !== 12) {
+        hours += 12;
+    } else if (period === 'AM' && hours === 12) {
+        hours = 0;
+    }
+
+    return hours * 60 + minutes;
+};
+
+const calculateMinutesFromShiftTiming = (timing: string): number => {
+    if (!timing || !timing.includes('-')) return 0;
+    try {
+        const [startStr, endStr] = timing.split('-');
+        const startMinutes = parseTimeToMinutes(startStr);
+        const endMinutes = parseTimeToMinutes(endStr);
+
+        if (isNaN(startMinutes) || isNaN(endMinutes) || endMinutes <= startMinutes) {
+            return 0;
+        }
+        return endMinutes - startMinutes;
+    } catch (e) {
+        console.error("Error parsing shift timing on backend:", timing, e);
+        return 0;
+    }
+};
+
 
 export async function GET(request: NextRequest) {
     const session = await getServerSession(authOptions);
@@ -19,21 +65,17 @@ export async function GET(request: NextRequest) {
         return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
     }
 
-    // ✅ MODIFICATION: Use the tenant helper to get tenantId from header
     const tenantIdOrBail = getTenantIdOrBail(request);
     if (tenantIdOrBail instanceof NextResponse) {
-        // If the header is missing, bail out
         return tenantIdOrBail;
     }
     const tenantId = tenantIdOrBail;
 
-    // ✅ MODIFICATION: CRUCIAL security check to prevent header tampering
     if (tenantId !== session.user.tenantId) {
         return NextResponse.json({ success: false, error: 'Forbidden: Mismatched tenant ID' }, { status: 403 });
     }
 
     const staffId = session.user.id;
-    // const tenantId = session.user.tenantId; // No longer needed, as we use the validated one from the header
     const { searchParams } = request.nextUrl;
     const year = parseInt(searchParams.get('year')!, 10);
     const month = parseInt(searchParams.get('month')!, 10);
@@ -47,27 +89,25 @@ export async function GET(request: NextRequest) {
         const startDate = startOfMonth(new Date(year, month - 1));
         const endDate = endOfMonth(new Date(year, month - 1));
 
-        const [settings, staffMember] = await Promise.all([
-            // Use the validated tenantId in all database queries
-            ShopSetting.findOne({ key: 'defaultSettings', tenantId }).lean(),
-            Staff.findById(staffId).select('position').lean()
-        ]);
-
-        if (!staffMember) {
-            return NextResponse.json({ success: false, error: 'Staff member not found.' }, { status: 404 });
-        }
+        const staffShifts = await Shift.find({
+            tenantId,
+            employeeId: staffId,
+            date: {
+                $gte: format(startDate, 'yyyy-MM-dd'),
+                $lte: format(endDate, 'yyyy-MM-dd')
+            }
+        }).lean();
 
         let monthlyTargetMinutes = 0;
-        const positionHoursMap = new Map(settings?.positionHours?.map((p: any) => [p.positionName, p.requiredHours]) || []);
-        if (staffMember.position && positionHoursMap.has(staffMember.position)) {
-            monthlyTargetMinutes = (positionHoursMap.get(staffMember.position) ?? 0) * 60;
-        } else {
-            monthlyTargetMinutes = (settings?.defaultDailyHours || 9) * 22 * 60;
+        for (const shift of staffShifts) {
+            if (!shift.isWeekOff && shift.shiftTiming) {
+                monthlyTargetMinutes += calculateMinutesFromShiftTiming(shift.shiftTiming);
+            }
         }
-
+        
         const attendanceRecords = await Attendance.find({
             staffId, 
-            tenantId, // Use the validated tenantId
+            tenantId,
             date: { $gte: startDate, $lte: endDate }
         }).sort({ date: 'asc' }).lean<IAttendance[]>();
 

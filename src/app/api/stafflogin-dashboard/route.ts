@@ -1,14 +1,18 @@
+// FILE: src/app/api/stafflogin-dashboard/route.ts
+
 import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth/next';
 import { authOptions } from '@/lib/auth';
 import dbConnect from '@/lib/mongodb';
-import { startOfMonth, endOfMonth, startOfDay, endOfDay } from 'date-fns';
+// ✅ MODIFICATION: Added 'format' for the new shift query
+import { startOfMonth, endOfMonth, startOfDay, endOfDay, format } from 'date-fns';
 import { getTenantIdOrBail } from '@/lib/tenant';
 import { decrypt } from '@/lib/crypto';
 
 // --- Import ALL necessary models ---
 import Staff from '@/models/staff';
-import ShopSetting from '@/models/ShopSetting';
+// ❌ REMOVED: ShopSetting is no longer needed for the hours calculation
+// import ShopSetting from '@/models/ShopSetting';
 import Attendance, { IAttendance } from '@/models/Attendance';
 import AdvancePayment from '@/models/advance';
 import SalaryRecord from '@/models/SalaryRecord';
@@ -20,7 +24,7 @@ import Appointment from '@/models/Appointment';
 import Customer from '@/models/customermodel';
 import ServiceItem from '@/models/ServiceItem';
 import LeaveRequest from '@/models/LeaveRequest';
-import Invoice from '@/models/invoice'; // Invoice model is crucial
+import Invoice from '@/models/invoice';
 
 
 // --- Helper Types (Unchanged) ---
@@ -45,6 +49,53 @@ type FixedTargetRule = {
     target: { targetValue: number };
     incentive: { rate: number; doubleRate: number };
 }
+
+// ✅ ADDED: Helper functions to calculate minutes from a shift timing string.
+// This ensures the calculation logic is consistent everywhere.
+const parseTimeToMinutes = (timeStr: string): number => {
+    const trimmedTimeStr = timeStr.trim();
+    const match = trimmedTimeStr.match(/(\d{1,2}):?(\d{2})?\s*(AM|PM)/i);
+
+    if (!match) {
+        const timeParts24 = trimmedTimeStr.split(':');
+        const hours24 = parseInt(timeParts24[0], 10);
+        const minutes24 = parseInt(timeParts24[1] || '0', 10);
+        if (!isNaN(hours24) && !isNaN(minutes24)) {
+            return hours24 * 60 + minutes24;
+        }
+        return NaN;
+    }
+
+    let hours = parseInt(match[1], 10);
+    const minutes = parseInt(match[2] || '0', 10);
+    const period = match[3].toUpperCase();
+
+    if (period === 'PM' && hours !== 12) {
+        hours += 12;
+    } else if (period === 'AM' && hours === 12) {
+        hours = 0;
+    }
+
+    return hours * 60 + minutes;
+};
+
+const calculateMinutesFromShiftTiming = (timing: string): number => {
+    if (!timing || !timing.includes('-')) return 0;
+    try {
+        const [startStr, endStr] = timing.split('-');
+        const startMinutes = parseTimeToMinutes(startStr);
+        const endMinutes = parseTimeToMinutes(endStr);
+
+        if (isNaN(startMinutes) || isNaN(endMinutes) || endMinutes <= startMinutes) {
+            return 0;
+        }
+        return endMinutes - startMinutes;
+    } catch (e) {
+        console.error("Error parsing shift timing on backend:", timing, e);
+        return 0;
+    }
+};
+
 
 // --- Helper Functions (Unchanged) ---
 function getDaysInMonth(year: number, month: number): number { return new Date(year, month + 1, 0).getDate(); }
@@ -92,7 +143,6 @@ async function calculateMonthlyIncentive(staffId: string, tenantId: string, mont
     if (!staff || !staff.salary) return 0;
     if (grossSalesInMonth.length === 0) return 0;
 
-    // First, create a single source of truth for NET sales data
     const netSalesInMonth = grossSalesInMonth.map(sale => {
         let netServiceSale = sale.serviceSale || 0;
         const saleDateString = new Date(sale.date).toISOString().split('T')[0];
@@ -115,7 +165,6 @@ async function calculateMonthlyIncentive(staffId: string, tenantId: string, mont
     });
 
     let totalEarned = 0;
-    // Now, loop through the corrected NET sales data to calculate total incentive
     for (let i = 0; i < netSalesInMonth.length; i++) {
         const saleForThisDay = netSalesInMonth[i];
         const d = new Date(saleForThisDay.date);
@@ -190,26 +239,34 @@ export async function GET(request: NextRequest) {
         const todayEnd = endOfDay(now);
 
         const [
-            settings,
-            staffMember,
+            // ❌ REMOVED: staffMember and settings are no longer needed here
             attendanceRecords,
             advanceRecords,
             salaryRecords,
             monthlyPerformance,
             payoutRecords,
             todayShiftRecord,
+            // ✅ ADDED: Fetch all shifts for the month to calculate the target
+            allShiftsInMonth,
             todaysAppointments,
             recentLeaveRequests,
             invoicesWithDiscounts,
         ] = await Promise.all([
-            ShopSetting.findOne({ key: 'defaultSettings', tenantId }).lean(),
-            Staff.findById(staffObjectId).select('position').lean(),
             Attendance.find({ staffId: staffObjectId, tenantId: tenantId, date: { $gte: monthStart, $lte: monthEnd } }).lean<IAttendance[]>(),
             AdvancePayment.find({ staffId: staffObjectId, tenantId: tenantId, requestDate: { $gte: monthStart, $lte: monthEnd } }).sort({ requestDate: -1 }).lean(),
             SalaryRecord.find({ staffId: staffObjectId, tenantId: tenantId }).sort({ year: -1, 'month.index': -1 }).limit(12).lean(),
             DailySale.find({ staff: staffObjectId, tenantId: tenantId, date: { $gte: monthStart, $lte: monthEnd } }).lean(),
             IncentivePayout.find({ staff: staffObjectId, tenantId: tenantId, createdAt: { $gte: monthStart, $lte: monthEnd } }).lean(),
             Shift.findOne({ employeeId: staffObjectId, tenantId: tenantId, date: { $gte: startOfDay(now), $lte: endOfDay(now) } }).lean<IShift | null>(),
+            // ✅ ADDED: This new query gets all assigned shifts for the current month
+            Shift.find({
+                tenantId,
+                employeeId: staffObjectId,
+                date: {
+                    $gte: format(monthStart, 'yyyy-MM-dd'),
+                    $lte: format(monthEnd, 'yyyy-MM-dd')
+                }
+            }).lean(),
             Appointment.find({
                 stylistId: staffObjectId,
                 tenantId: tenantId,
@@ -231,6 +288,16 @@ export async function GET(request: NextRequest) {
             }).lean()
         ]);
 
+        // ✅ MODIFICATION: New, accurate calculation for requiredMinutes
+        let requiredMinutes = 0;
+        for (const shift of allShiftsInMonth) {
+            if (!shift.isWeekOff && shift.shiftTiming) {
+                requiredMinutes += calculateMinutesFromShiftTiming(shift.shiftTiming);
+            }
+        }
+        
+        // ❌ REMOVED: The old, inaccurate logic for calculating requiredMinutes
+        /*
         let requiredMinutes = 0;
         if (settings && staffMember) {
             const positionHoursMap = new Map(settings.positionHours?.map((p: any) => [p.positionName, p.requiredHours]) || []);
@@ -245,6 +312,8 @@ export async function GET(request: NextRequest) {
                 return total;
             }, 0);
         }
+        */
+
         const achievedMinutes = attendanceRecords.reduce((sum, record) => sum + (record.totalWorkingMinutes || 0), 0);
         const todayShift = todayShiftRecord ? (todayShiftRecord.isWeekOff ? "Week Off" : todayShiftRecord.shiftTiming) : "Not Assigned";
         

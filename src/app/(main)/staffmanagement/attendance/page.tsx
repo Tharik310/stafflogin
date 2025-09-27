@@ -11,9 +11,84 @@ import { useStaff } from '../../../../context/StaffContext';
 import { AttendanceRecordTypeFE, StaffMember, TemporaryExitTypeFE } from '../../../../context/StaffContext';
 import Card from '../../../../components/ui/Card';
 import Button from '../../../../components/ui/Button';
-import { format, startOfMonth, endOfMonth, eachDayOfInterval, isToday, isWeekend, differenceInMinutes, addMonths, subMonths, isEqual, startOfDay, endOfDay, parseISO, subDays, isValid } from 'date-fns';
+import { format, startOfMonth, endOfMonth, eachDayOfInterval, isToday, isWeekend, differenceInMinutes, addMonths, subMonths, isEqual, startOfDay, endOfDay, parseISO, subDays, isValid, startOfYear, endOfYear } from 'date-fns';
 import { useSession } from 'next-auth/react';
 import { PERMISSIONS, hasPermission } from '../../../../lib/permissions';
+
+// --- TYPE DEFINITION FOR SHIFT DATA ---
+interface ShiftRecord {
+  _id?: string;
+  employeeId: string;
+  date: string; // YYYY-MM-DD format
+  isWeekOff: boolean;
+  shiftTiming: string; // e.g., "10:00 AM - 07:00 PM"
+}
+
+// --- TYPE MODIFICATION TO DISTINGUISH RECORD TYPES ---
+type EnrichedAttendanceRecord = Omit<AttendanceRecordTypeFE, 'requiredMinutes'> & { 
+    isFromShift?: boolean;
+    requiredMinutes: number | null; 
+};
+
+
+// --- NEW HELPER FUNCTIONS TO CALCULATE DURATION FROM SHIFT TIMING ---
+/**
+ * Parses a time string (e.g., "10:00 AM") into total minutes from midnight.
+ * @param timeStr The time string to parse.
+ * @returns Total minutes from midnight.
+ */
+const parseTimeToMinutes = (timeStr: string): number => {
+    const trimmedTimeStr = timeStr.trim();
+    // Use regex to robustly capture hours, minutes, and AM/PM
+    const match = trimmedTimeStr.match(/(\d{1,2}):?(\d{2})?\s*(AM|PM)/i);
+
+    if (!match) {
+        // Fallback for 24-hour format without AM/PM
+        const timeParts24 = trimmedTimeStr.split(':');
+        const hours24 = parseInt(timeParts24[0], 10);
+        const minutes24 = parseInt(timeParts24[1] || '0', 10);
+        if (!isNaN(hours24) && !isNaN(minutes24)) {
+            return hours24 * 60 + minutes24;
+        }
+        return NaN;
+    }
+
+    let hours = parseInt(match[1], 10);
+    const minutes = parseInt(match[2] || '0', 10);
+    const period = match[3].toUpperCase();
+
+    if (period === 'PM' && hours !== 12) {
+        hours += 12;
+    } else if (period === 'AM' && hours === 12) { // Midnight case
+        hours = 0;
+    }
+
+    return hours * 60 + minutes;
+};
+
+
+/**
+ * Calculates the total minutes for a shift based on a timing string.
+ * @param timing The shift timing string, e.g., "10:00 AM - 7:00 PM".
+ * @returns The duration of the shift in minutes.
+ */
+const calculateMinutesFromShiftTiming = (timing: string): number => {
+    if (!timing || !timing.includes('-')) return 0;
+    try {
+        const [startStr, endStr] = timing.split('-');
+        const startMinutes = parseTimeToMinutes(startStr);
+        const endMinutes = parseTimeToMinutes(endStr);
+
+        // If either time is invalid or the shift is negative/zero length, return 0.
+        if (isNaN(startMinutes) || isNaN(endMinutes) || endMinutes <= startMinutes) {
+            return 0;
+        }
+        return endMinutes - startMinutes;
+    } catch (e) {
+        console.error("Error parsing shift timing:", timing, e);
+        return 0; // Return 0 if parsing fails
+    }
+};
 
 
 // Helper function to get initials from a name
@@ -66,37 +141,51 @@ const Avatar: React.FC<{
 };
 
 
-// MODIFICATION START: ApplyWeekOffModal updated to prevent applying on days with activity.
-const ApplyWeekOffModal: React.FC<{ staffMembers: StaffMember[]; attendanceRecords: AttendanceRecordTypeFE[]; onClose: () => void; onApply: (data: { staffIds: string[]; date: Date }) => Promise<void>; }> = ({ staffMembers, attendanceRecords, onClose, onApply }) => {
+// ApplyWeekOffModal component
+const ApplyWeekOffModal: React.FC<{ 
+    staffMembers: StaffMember[]; 
+    attendanceRecords: AttendanceRecordTypeFE[]; 
+    shiftsForDate: Map<string, ShiftRecord>;
+    onClose: () => void; 
+    onApply: (data: { staffIds: string[]; date: Date }) => Promise<void>; 
+}> = ({ staffMembers, attendanceRecords, shiftsForDate, onClose, onApply }) => {
     const [selectedStaffIds, setSelectedStaffIds] = useState<string[]>([]);
     const [selectedDate, setSelectedDate] = useState<string>(format(new Date(), 'yyyy-MM-dd'));
     const [isApplying, setIsApplying] = useState(false);
     const [isClient, setIsClient] = useState(false);
     useEffect(() => { setIsClient(true); }, []);
 
-    // This map now tracks any staff member who is ineligible for a week off and why.
     const unavailableStaffMap = useMemo(() => {
         const map = new Map<string, 'week_off' | 'has_activity'>();
         if (!selectedDate || !isValid(parseISO(selectedDate))) return map;
 
+        const isToday = format(parseISO(selectedDate), 'yyyy-MM-dd') === format(new Date(), 'yyyy-MM-dd');
         const selectedDateStart = startOfDay(parseISO(selectedDate));
 
         for (const record of attendanceRecords) {
             if (isEqual(startOfDay(record.date), selectedDateStart)) {
-                // If a record has a check-in, they have activity and are unavailable.
                 if (record.checkIn) {
                     map.set(record.staff.id, 'has_activity');
-                } 
-                // If they don't have activity but are already on a week off.
-                else if (record.status === 'week_off' && !map.has(record.staff.id)) {
+                } else if (record.status === 'week_off') {
                     map.set(record.staff.id, 'week_off');
                 }
             }
         }
+        
+        if (isToday) {
+             for (const staff of staffMembers) {
+                if (!map.has(staff.id)) {
+                    const shift = shiftsForDate.get(staff.id);
+                    if (shift && shift.isWeekOff) {
+                        map.set(staff.id, 'week_off');
+                    }
+                }
+            }
+        }
+       
         return map;
-    }, [selectedDate, attendanceRecords]);
+    }, [selectedDate, attendanceRecords, shiftsForDate, staffMembers]);
     
-    // Available staff are those not present in the unavailable map.
     const availableStaff = useMemo(() => staffMembers.filter(s => !unavailableStaffMap.has(s.id)), [staffMembers, unavailableStaffMap]);
     
     const handleStaffSelection = (staffId: string) => { setSelectedStaffIds(prev => prev.includes(staffId) ? prev.filter(id => id !== staffId) : [...prev, staffId]); };
@@ -170,17 +259,15 @@ const ApplyWeekOffModal: React.FC<{ staffMembers: StaffMember[]; attendanceRecor
         document.body
     );
 };
-// MODIFICATION END
 
 // Staff Attendance Report Component
 const StaffAttendanceReport: React.FC<{
   staff: StaffMember;
   allRecords: AttendanceRecordTypeFE[];
+  shifts: ShiftRecord[];
   onBack: () => void;
-  onSelectWeekOffToRemove: (record: AttendanceRecordTypeFE) => void;
-  positionHoursMap: Map<string, number>;
-  defaultDailyHours: number;
-}> = ({ staff, allRecords, onBack, onSelectWeekOffToRemove, positionHoursMap, defaultDailyHours }) => {
+  onSelectWeekOffToRemove: (record: EnrichedAttendanceRecord) => void;
+}> = ({ staff, allRecords, shifts, onBack, onSelectWeekOffToRemove }) => {
     const [startDate, setStartDate] = useState(format(startOfMonth(new Date()), 'yyyy-MM-dd'));
     const [endDate, setEndDate] = useState(format(endOfMonth(new Date()), 'yyyy-MM-dd'));
 
@@ -194,24 +281,47 @@ const StaffAttendanceReport: React.FC<{
         }
 
         const recordsMap = new Map(allRecords.filter(record => record.staff.id === staff.id).map(record => [format(record.date, 'yyyy-MM-dd'), record]));
+        const staffShiftsMap = new Map(shifts.filter(shift => shift.employeeId === staff.id).map(shift => [shift.date, shift]));
         const today = startOfDay(new Date());
         const allDaysInRange = eachDayOfInterval({ start, end });
         
         const recordsWithAbsences = allDaysInRange.map(day => {
             const dateString = format(day, 'yyyy-MM-dd');
+            
+            // Priority 1: Actual attendance record exists
             const record = recordsMap.get(dateString);
-            if (record) return record;
-            if (day < today && !isWeekend(day)) {
-                return { id: `absent-${dateString}-${staff.id}`, date: day, status: 'absent', staff, requiredMinutes: defaultDailyHours * 60, totalWorkingMinutes: 0, checkIn: null, checkOut: null, isWorkComplete: false, temporaryExits: [] } as AttendanceRecordTypeFE;
+            if (record) return {...record, isFromShift: false } as EnrichedAttendanceRecord;
+
+            // Priority 2: Check for a shift assignment for this day
+            const shift = staffShiftsMap.get(dateString);
+            if (shift) {
+                if (shift.isWeekOff) {
+                    return { id: `shift-week-off-${dateString}-${staff.id}`, date: day, status: 'week_off', staff, requiredMinutes: 0, totalWorkingMinutes: 0, checkIn: null, checkOut: null, isWorkComplete: true, temporaryExits: [], isFromShift: true } as EnrichedAttendanceRecord;
+                } else if (day < today) {
+                    // A shift was assigned, but no attendance record -> Absent
+                    return { id: `absent-shift-${dateString}-${staff.id}`, date: day, status: 'absent', staff, requiredMinutes: calculateMinutesFromShiftTiming(shift.shiftTiming), totalWorkingMinutes: 0, checkIn: null, checkOut: null, isWorkComplete: false, temporaryExits: [], isFromShift: true } as EnrichedAttendanceRecord;
+                }
             }
+            
+            // Priority 3: No record, no shift. If it's a past workday, mark as absent with no required hours.
+            if (day < today && !isWeekend(day)) {
+                return { id: `absent-no-shift-${dateString}-${staff.id}`, date: day, status: 'absent', staff, requiredMinutes: null, totalWorkingMinutes: 0, checkIn: null, checkOut: null, isWorkComplete: false, temporaryExits: [], isFromShift: false } as EnrichedAttendanceRecord;
+            }
+
             return null;
-        }).filter((record): record is AttendanceRecordTypeFE => record !== null);
+        }).filter((record): record is EnrichedAttendanceRecord => record !== null);
 
         recordsWithAbsences.forEach(record => {
             totalWorkingMinutes += record.totalWorkingMinutes || 0;
-            if (record.totalWorkingMinutes && record.requiredMinutes) { totalOvertimeMinutes += Math.max(0, record.totalWorkingMinutes - record.requiredMinutes); }
+            if (record.totalWorkingMinutes && record.requiredMinutes) { 
+                totalOvertimeMinutes += Math.max(0, (record.totalWorkingMinutes || 0) - (record.requiredMinutes || 0)); 
+            }
             switch (record.status) {
                 case 'present': case 'late': case 'incomplete': presentDays++; break;
+                // ====================================================================================
+                // --- MODIFICATION: Count 'on_leave' as a present day for summary stats ---
+                // This ensures it doesn't get counted as absent.
+                // ====================================================================================
                 case 'on_leave': onLeaveDays++; break;
                 case 'absent': absentDays++; break;
                 case 'week_off': weekOffDays++; break;
@@ -220,37 +330,55 @@ const StaffAttendanceReport: React.FC<{
 
         const sortedRecords = recordsWithAbsences.sort((a, b) => b.date.getTime() - a.date.getTime());
         return { enrichedRecords: sortedRecords, summaryStats: { totalWorkingMinutes, presentDays, absentDays, onLeaveDays, weekOffDays, totalOvertimeMinutes } };
-    }, [allRecords, staff, startDate, endDate, defaultDailyHours]);
+    }, [allRecords, staff, startDate, endDate, shifts]);
 
     const { requiredMinutesForRange, achievementPercentage } = useMemo(() => {
-        const monthlyRequiredHours = positionHoursMap.get(staff.position ?? '');
+        const start = startOfDay(parseISO(startDate));
+        const end = endOfDay(parseISO(endDate));
+
+        if (!isValid(start) || !isValid(end) || end < start || !shifts) {
+            return { requiredMinutesForRange: 0, achievementPercentage: 0 };
+        }
+
+        const staffShifts = shifts.filter(s => s.employeeId === staff.id);
+        const shiftsMap = new Map(staffShifts.map(s => [s.date, s]));
+        const allDaysInRange = eachDayOfInterval({ start, end });
         let totalRequiredMinutes = 0;
-        if (monthlyRequiredHours && monthlyRequiredHours > 0) {
-            totalRequiredMinutes = monthlyRequiredHours * 60;
-        } else {
-            const start = parseISO(startDate);
-            const end = parseISO(endDate);
-            if (isValid(start) && isValid(end) && end >= start) {
-                const workingDaysInRangeCount = eachDayOfInterval({ start, end }).filter(day => !isWeekend(day)).length;
-                totalRequiredMinutes = workingDaysInRangeCount * defaultDailyHours * 60;
+
+        for (const day of allDaysInRange) {
+            const dateString = format(day, 'yyyy-MM-dd');
+            const shiftForDay = shiftsMap.get(dateString);
+
+            if (shiftForDay && !shiftForDay.isWeekOff && shiftForDay.shiftTiming) {
+                totalRequiredMinutes += calculateMinutesFromShiftTiming(shiftForDay.shiftTiming);
             }
         }
+
         const totalAchievedMinutes = summaryStats.totalWorkingMinutes;
         const percentage = totalRequiredMinutes > 0 ? Math.min(100, (totalAchievedMinutes / totalRequiredMinutes) * 100) : 0;
+        
         return { requiredMinutesForRange: totalRequiredMinutes, achievementPercentage: percentage };
-    }, [startDate, endDate, staff.position, positionHoursMap, defaultDailyHours, summaryStats.totalWorkingMinutes]);
+    }, [startDate, endDate, shifts, staff.id, summaryStats.totalWorkingMinutes]);
     
     const handleDownloadPdf = () => {
         const doc = new jsPDF();
         const tableData = enrichedRecords.map(record => {
             const tempExitDuration = record.temporaryExits?.reduce((sum, exit) => sum + (exit.durationMinutes || 0), 0) || 0;
             const overtimeMinutes = Math.max(0, (record.totalWorkingMinutes || 0) - (record.requiredMinutes || 0));
+            
+            // ====================================================================================
+            // --- MODIFICATION: Change status text for PDF export ---
+            // ====================================================================================
+            const statusText = record.status === 'on_leave' 
+                ? 'Early Leave' 
+                : record.status.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
+
             return [
                 format(record.date, 'eee, dd MMM yyyy'),
-                record.status.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase()),
+                statusText,
                 `${record.checkIn ? format(record.checkIn, 'HH:mm') : 'N/A'} - ${record.checkOut ? format(record.checkOut, 'HH:mm') : 'N/A'}`,
                 formatDuration(record.totalWorkingMinutes),
-                formatDuration(record.requiredMinutes),
+                record.requiredMinutes === null ? 'N/A' : formatDuration(record.requiredMinutes),
                 formatDuration(tempExitDuration),
                 formatDuration(overtimeMinutes)
             ];
@@ -261,7 +389,7 @@ const StaffAttendanceReport: React.FC<{
         doc.setFontSize(11);
         doc.text(`Staff: ${staff.name} (${staff.position})`, 14, 30);
         doc.text(`Date Range: ${startDate} to ${endDate}`, 14, 36);
-        const summaryText = `Present: ${summaryStats.presentDays} | Absent: ${summaryStats.absentDays} | On Leave: ${summaryStats.onLeaveDays} | OT: ${formatDuration(summaryStats.totalOvertimeMinutes)}`;
+        const summaryText = `Present: ${summaryStats.presentDays} | Absent: ${summaryStats.absentDays} | Early Leave: ${summaryStats.onLeaveDays} | OT: ${formatDuration(summaryStats.totalOvertimeMinutes)}`;
         doc.setFontSize(10);
         doc.text(summaryText, 14, 44);
 
@@ -278,49 +406,47 @@ const StaffAttendanceReport: React.FC<{
     };
 
     const handleDownloadExcel = () => {
-        // Data for the main attendance log table
         const dataForSheet = enrichedRecords.map(record => {
             const tempExitDuration = record.temporaryExits?.reduce((sum, exit) => sum + (exit.durationMinutes || 0), 0) || 0;
             const overtimeMinutes = Math.max(0, (record.totalWorkingMinutes || 0) - (record.requiredMinutes || 0));
+            
+            // ====================================================================================
+            // --- MODIFICATION: Change status text for Excel export ---
+            // ====================================================================================
+            const statusText = record.status === 'on_leave' 
+                ? 'Early Leave' 
+                : record.status.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
+
             return {
                 'Date': format(record.date, 'yyyy-MM-dd'),
                 'Day': format(record.date, 'eeee'),
-                'Status': record.status.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase()),
+                'Status': statusText,
                 'Check In': record.checkIn ? format(record.checkIn, 'HH:mm') : 'N/A',
                 'Check Out': record.checkOut ? format(record.checkOut, 'HH:mm') : 'N/A',
                 'Working Time (h:m)': formatDuration(record.totalWorkingMinutes),
-                'Required Time (h:m)': formatDuration(record.requiredMinutes),
+                'Required Time (h:m)': record.requiredMinutes === null ? 'Not Assigned' : formatDuration(record.requiredMinutes),
                 'Temporary Exits (h:m)': formatDuration(tempExitDuration),
                 'Overtime (h:m)': formatDuration(overtimeMinutes)
             };
         });
 
-        // Data for the summary section, formatted as an array of arrays
         const summaryRows = [
             ['Attendance Report'],
             ['Staff Name', staff.name],
             ['Position', staff.position],
             ['Date Range', `${startDate} to ${endDate}`],
-            [], // Spacer row
+            [],
             ['Summary'],
             ['Present Days', summaryStats.presentDays],
             ['Absent Days', summaryStats.absentDays],
-            ['On Leave', summaryStats.onLeaveDays],
+            ['Early Leave Days', summaryStats.onLeaveDays], // Modified Label
             ['Week Offs', summaryStats.weekOffDays],
             ['Total Working Time', formatDuration(summaryStats.totalWorkingMinutes)],
             ['Total Overtime', formatDuration(summaryStats.totalOvertimeMinutes)],
         ];
 
-        // 1. Create a worksheet from the summary data array first.
         const ws = XLSX.utils.aoa_to_sheet(summaryRows);
-
-        // 2. Add the main data table below the summary.
-        XLSX.utils.sheet_add_json(ws, dataForSheet, {
-            origin: 'A14', // Start after the summary section + a couple of empty rows
-            skipHeader: false
-        });
-
-        // Define column widths for better readability
+        XLSX.utils.sheet_add_json(ws, dataForSheet, { origin: 'A14', skipHeader: false });
         ws['!cols'] = [ { wch: 20 }, { wch: 20 }, { wch: 15 }, { wch: 12 }, { wch: 12 }, { wch: 20 }, { wch: 20 }, { wch: 22 }, { wch: 18 } ];
         
         const wb = XLSX.utils.book_new();
@@ -342,11 +468,41 @@ const StaffAttendanceReport: React.FC<{
                 </div>
             </div>
             <div className='bg-white p-4 sm:p-6 rounded-xl shadow-sm border'>
-                 <div className='flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4'><div className="flex items-center"><Avatar src={staff.image} name={staff.name} className="h-16 w-16" /><div className="ml-4"><h2 className="text-xl font-bold text-gray-900">{staff.name}</h2><p className="text-sm text-gray-500">{staff.position}</p></div></div><div className="flex flex-col sm:flex-row items-center gap-3 w-full sm:w-auto"><input type="date" value={startDate} onChange={e => setStartDate(e.target.value)} className="w-full sm:w-auto form-input" /><span className="text-gray-500 hidden sm:block">-</span><input type="date" value={endDate} onChange={e => setEndDate(e.target.value)} className="w-full sm:w-auto form-input"/></div></div>
-                <div className="mt-6 border-t pt-4"><h4 className="text-base font-semibold text-gray-800 mb-3 flex items-center"><Target className="h-5 w-5 mr-2 text-purple-600"/>Hours Target for Selected Range</h4><div className="space-y-2"><div className="flex justify-between items-baseline"><span className="text-sm font-medium text-gray-600">Achieved: <span className="text-lg font-bold text-black">{formatDuration(summaryStats.totalWorkingMinutes)}</span></span><span className="text-sm font-medium text-gray-500">Required: <span className="text-lg font-bold text-gray-800">{formatDuration(requiredMinutesForRange)}</span></span></div><div className="w-full bg-gray-200 rounded-full h-3"><div className="bg-gradient-to-r from-green-400 to-blue-500 h-3 rounded-full" style={{ width: `${achievementPercentage}%` }} title={`${achievementPercentage.toFixed(1)}% Complete`}></div></div></div></div>
+                 <div className='flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4'>
+                    <div className="flex items-center">
+                        <Avatar src={staff.image} name={staff.name} className="h-16 w-16" />
+                        <div className="ml-4">
+                            <h2 className="text-xl font-bold text-gray-900">{staff.name}</h2>
+                            <p className="text-sm text-gray-500">{staff.position}</p>
+                        </div>
+                    </div>
+                    <div className="flex flex-col sm:flex-row items-center gap-3 w-full sm:w-auto">
+                        <input type="date" value={startDate} onChange={e => setStartDate(e.target.value)} className="w-full sm:w-auto form-input" />
+                        <span className="text-gray-500 hidden sm:block">-</span>
+                        <input type="date" value={endDate} onChange={e => setEndDate(e.target.value)} className="w-full sm:w-auto form-input"/>
+                    </div>
+                </div>
+                <div className="mt-6 border-t pt-4">
+                    <h4 className="text-base font-semibold text-gray-800 mb-3 flex items-center"><Target className="h-5 w-5 mr-2 text-purple-600"/>Hours Target for Selected Range</h4>
+                    <div className="space-y-2">
+                        <div className="flex justify-between items-baseline">
+                            <span className="text-sm font-medium text-gray-600">Achieved: <span className="text-lg font-bold text-black">{formatDuration(summaryStats.totalWorkingMinutes)}</span></span>
+                            <span className="text-sm font-medium text-gray-500">Required: <span className="text-lg font-bold text-gray-800">{formatDuration(requiredMinutesForRange)}</span></span>
+                        </div>
+                        <div className="w-full bg-gray-200 rounded-full h-3">
+                            <div className="bg-gradient-to-r from-green-400 to-blue-500 h-3 rounded-full" style={{ width: `${achievementPercentage}%` }} title={`${achievementPercentage.toFixed(1)}% Complete`}></div>
+                        </div>
+                    </div>
+                </div>
             </div>
-            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4"><div className="bg-green-100 p-4 rounded-lg text-center border border-green-200"><p className="text-sm text-green-700 font-medium">Present Days</p><p className="text-3xl font-bold text-green-800">{summaryStats.presentDays}</p></div><div className="bg-red-100 p-4 rounded-lg text-center border border-red-200"><p className="text-sm text-red-700 font-medium">Absent</p><p className="text-3xl font-bold text-red-800">{summaryStats.absentDays}</p></div><div className="bg-blue-100 p-4 rounded-lg text-center border border-blue-200"><p className="text-sm text-blue-700 font-medium">On Leave</p><p className="text-3xl font-bold text-blue-800">{summaryStats.onLeaveDays}</p></div><div className="bg-purple-100 p-4 rounded-lg text-center border border-purple-200"><p className="text-sm text-purple-700 font-medium">OT Hours</p><p className="text-3xl font-bold text-purple-800">{Math.floor(summaryStats.totalOvertimeMinutes / 60)}</p></div><div className="bg-cyan-100 p-4 rounded-lg text-center border border-cyan-200"><p className="text-sm text-cyan-700 font-medium">Week Offs</p><p className="text-3xl font-bold text-cyan-800">{summaryStats.weekOffDays}</p></div></div>
-            <Card title={`Attendance Log (${enrichedRecords.length} records found)`} className="!p-0 overflow-hidden shadow-lg rounded-xl border"><div className="overflow-x-auto"><table className="min-w-full"><thead className="bg-gray-50"><tr><th className="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase">Date</th><th className="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase">Status</th><th className="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase">Timings</th><th className="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase">Working Time</th><th className="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase">Required</th><th className="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase">Temp Exits</th><th className="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase">OT</th></tr></thead><tbody className="bg-white divide-y divide-gray-200">{enrichedRecords.map(record => { const tempExitDuration = record.temporaryExits?.reduce((sum, exit) => sum + (exit.durationMinutes || 0), 0) || 0; const overtimeMinutes = Math.max(0, (record.totalWorkingMinutes || 0) - record.requiredMinutes); const isWeekOff = record.status === 'week_off'; return (<tr key={record.id}><td className="px-4 py-4 whitespace-nowrap text-sm font-medium text-gray-800">{format(record.date, 'eee, dd MMM')}</td><td className="px-4 py-4 whitespace-nowrap text-sm" onClick={() => isWeekOff && onSelectWeekOffToRemove(record)} title={isWeekOff ? 'Click to remove week off' : ''}><span className={`px-2 py-0.5 inline-flex text-xs leading-5 font-semibold rounded-full ${isWeekOff ? 'bg-cyan-100 text-cyan-800 cursor-pointer hover:bg-red-100 hover:text-red-800' : record.status === 'absent' ? 'bg-red-100 text-red-800' : record.isWorkComplete ? 'bg-green-100 text-green-800' : 'bg-yellow-100 text-yellow-800'}`}>{record.status.replace('_', ' ')}</span></td><td className="px-4 py-4 whitespace-nowrap text-sm text-gray-600 font-mono">{record.checkIn ? format(record.checkIn, 'HH:mm') : 'N/A'} - {record.checkOut ? format(record.checkOut, 'HH:mm') : 'N/A'}</td><td className="px-4 py-4 whitespace-nowrap text-sm font-semibold text-gray-900">{formatDuration(record.totalWorkingMinutes)}</td><td className="px-4 py-4 whitespace-nowrap text-sm text-gray-600">{formatDuration(record.requiredMinutes)}</td><td className="px-4 py-4 whitespace-nowrap text-sm text-gray-600">{formatDuration(tempExitDuration)}</td><td className="px-4 py-4 whitespace-nowrap text-sm font-semibold text-purple-700">{formatDuration(overtimeMinutes)}</td></tr>)})} {enrichedRecords.length === 0 && (<tr><td colSpan={7} className="text-center py-10 text-gray-500">No records found for this date range.</td></tr>)}</tbody></table></div></Card>
+
+            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4"><div className="bg-green-100 p-4 rounded-lg text-center border border-green-200"><p className="text-sm text-green-700 font-medium">Present Days</p><p className="text-3xl font-bold text-green-800">{summaryStats.presentDays}</p></div><div className="bg-red-100 p-4 rounded-lg text-center border border-red-200"><p className="text-sm text-red-700 font-medium">Absent</p><p className="text-3xl font-bold text-red-800">{summaryStats.absentDays}</p></div><div className="bg-blue-100 p-4 rounded-lg text-center border border-blue-200"><p className="text-sm text-blue-700 font-medium">Early Leave</p><p className="text-3xl font-bold text-blue-800">{summaryStats.onLeaveDays}</p></div><div className="bg-purple-100 p-4 rounded-lg text-center border border-purple-200"><p className="text-sm text-purple-700 font-medium">OT Hours</p><p className="text-3xl font-bold text-purple-800">{Math.floor(summaryStats.totalOvertimeMinutes / 60)}</p></div><div className="bg-cyan-100 p-4 rounded-lg text-center border border-cyan-200"><p className="text-sm text-cyan-700 font-medium">Week Offs</p><p className="text-3xl font-bold text-cyan-800">{summaryStats.weekOffDays}</p></div></div>
+            <Card title={`Attendance Log (${enrichedRecords.length} records found)`} className="!p-0 overflow-hidden shadow-lg rounded-xl border"><div className="overflow-x-auto"><table className="min-w-full"><thead className="bg-gray-50"><tr><th className="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase">Date</th><th className="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase">Status</th><th className="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase">Timings</th><th className="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase">Working Time</th><th className="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase">Required</th><th className="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase">Temp Exits</th><th className="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase">OT</th></tr></thead><tbody className="bg-white divide-y divide-gray-200">{enrichedRecords.map(record => { const tempExitDuration = record.temporaryExits?.reduce((sum, exit) => sum + (exit.durationMinutes || 0), 0) || 0; const overtimeMinutes = Math.max(0, (record.totalWorkingMinutes || 0) - (record.requiredMinutes || 0)); const isWeekOff = record.status === 'week_off'; return (<tr key={record.id}><td className="px-4 py-4 whitespace-nowrap text-sm font-medium text-gray-800">{format(record.date, 'eee, dd MMM')}</td><td className="px-4 py-4 whitespace-nowrap text-sm" onClick={() => isWeekOff && onSelectWeekOffToRemove(record)} title={isWeekOff ? 'Click to remove week off' : ''}><span className={`px-2 py-0.5 inline-flex text-xs leading-5 font-semibold rounded-full ${isWeekOff ? 'bg-cyan-100 text-cyan-800 cursor-pointer hover:bg-red-100 hover:text-red-800' : record.status === 'absent' ? 'bg-red-100 text-red-800' : record.isWorkComplete ? 'bg-green-100 text-green-800' : 'bg-yellow-100 text-yellow-800'}`}>{
+                // ====================================================================================
+                // --- MODIFICATION: Change status text in report table ---
+                // ====================================================================================
+                record.status === 'on_leave' ? 'Early Leave' : record.status.replace('_', ' ')
+            }</span></td><td className="px-4 py-4 whitespace-nowrap text-sm text-gray-600 font-mono">{record.checkIn ? format(record.checkIn, 'HH:mm') : 'N/A'} - {record.checkOut ? format(record.checkOut, 'HH:mm') : 'N/A'}</td><td className="px-4 py-4 whitespace-nowrap text-sm font-semibold text-gray-900">{formatDuration(record.totalWorkingMinutes)}</td><td className="px-4 py-4 whitespace-nowrap text-sm text-gray-600">{record.requiredMinutes === null ? <span className="text-gray-400">Not Assigned</span> : formatDuration(record.requiredMinutes)}</td><td className="px-4 py-4 whitespace-nowrap text-sm text-gray-600">{formatDuration(tempExitDuration)}</td><td className="px-4 py-4 whitespace-nowrap text-sm font-semibold text-purple-700">{formatDuration(overtimeMinutes)}</td></tr>)})} {enrichedRecords.length === 0 && (<tr><td colSpan={7} className="text-center py-10 text-gray-500">No records found for this date range.</td></tr>)}</tbody></table></div></Card>
         </div>
     );
 };
@@ -359,16 +515,68 @@ const AttendanceActionModal: React.FC<{
     handleCheckIn: (staff: StaffMember) => Promise<void>; handleCheckOutAttempt: (attendanceId: string, staffId: string, staffName: string) => Promise<void>;
     handleStartTempExit: (attendanceId: string) => Promise<void>; handleEndTempExit: (attendanceId: string, tempExitId: string) => Promise<void>;
 }> = ({ isOpen, onClose, activeStaffMembers, getTodayAttendance, handleCheckIn, handleCheckOutAttempt, handleStartTempExit, handleEndTempExit }) => {
-    const [staffIdInput, setStaffIdInput] = useState(''); const [scannedStaffInfo, setScannedStaffInfo] = useState<{ staff: StaffMemberWithId; attendance: AttendanceRecordTypeFE | undefined } | null>(null); const [isLoading, setIsLoading] = useState(false);
+    const [staffIdInput, setStaffIdInput] = useState(''); 
+    const [scannedStaffInfo, setScannedStaffInfo] = useState<{ staff: StaffMemberWithId; attendance: AttendanceRecordTypeFE | undefined } | null>(null); 
+    const [isLoading, setIsLoading] = useState(false);
     const [isClient, setIsClient] = useState(false);
+
     useEffect(() => { setIsClient(true); }, []);
     useEffect(() => { if (!isOpen) { setTimeout(() => { setStaffIdInput(''); setScannedStaffInfo(null); setIsLoading(false); }, 300); } }, [isOpen]);
-    const handleFindStaff = (e?: React.FormEvent) => { e?.preventDefault(); if (!staffIdInput.trim()) { toast.warn('Please enter a Staff ID.'); return; } const foundStaff = activeStaffMembers.find(s => (s as StaffMemberWithId).staffIdNumber?.toLowerCase() === staffIdInput.trim().toLowerCase()) as StaffMemberWithId | undefined; if (foundStaff) { setScannedStaffInfo({ staff: foundStaff, attendance: getTodayAttendance(foundStaff.id) }); } else { toast.error('Staff member with this ID not found.'); setScannedStaffInfo(null); } };
-    const executeCheckInOut = async () => { if (!scannedStaffInfo) return; setIsLoading(true); const { staff, attendance } = scannedStaffInfo; try { if (attendance?.checkIn && !attendance.checkOut) { await handleCheckOutAttempt(attendance.id, staff.id, staff.name); } else { await handleCheckIn(staff); } onClose(); } catch (error) { setIsLoading(false); } };
+    
+    const handleFindStaff = (e?: React.FormEvent) => { 
+        e?.preventDefault(); 
+        if (!staffIdInput.trim()) { 
+            toast.warn('Please enter a Staff ID.'); 
+            return; 
+        } 
+        const foundStaff = activeStaffMembers.find(s => (s as StaffMemberWithId).staffIdNumber?.toLowerCase() === staffIdInput.trim().toLowerCase()) as StaffMemberWithId | undefined; 
+        if (foundStaff) { 
+            setScannedStaffInfo({ staff: foundStaff, attendance: getTodayAttendance(foundStaff.id) }); 
+        } else { 
+            toast.error('Staff member with this ID not found.'); 
+            setScannedStaffInfo(null); 
+        } 
+    };
+
+    const executeCheckInOut = async () => { 
+        if (!scannedStaffInfo) return; 
+        setIsLoading(true); 
+        const { staff, attendance } = scannedStaffInfo; 
+        try { 
+            if (attendance?.checkIn && !attendance.checkOut) { 
+                await handleCheckOutAttempt(attendance.id, staff.id, staff.name); 
+            } else { 
+                await handleCheckIn(staff); 
+            } 
+            onClose(); 
+        } catch (error) { 
+            setIsLoading(false); 
+        } 
+    };
+
     const handleGoBack = () => { setScannedStaffInfo(null); setStaffIdInput(''); };
-    const attendance = scannedStaffInfo?.attendance; const ongoingTempExit = attendance?.temporaryExits?.find(e => e.isOngoing);
-    const executeTempAction = async () => { if (!attendance) return; setIsLoading(true); try { if (ongoingTempExit) { await handleEndTempExit(attendance.id, ongoingTempExit.id); } else { await handleStartTempExit(attendance.id); } onClose(); } catch (error) { setIsLoading(false); } };
-    const handleNumericInputChange = (e: React.ChangeEvent<HTMLInputElement>) => { const numericValue = e.target.value.replace(/[^0-9]/g, ''); setStaffIdInput(numericValue); };
+    const attendance = scannedStaffInfo?.attendance; 
+    const ongoingTempExit = attendance?.temporaryExits?.find(e => e.isOngoing);
+    
+    const executeTempAction = async () => { 
+        if (!attendance) return; 
+        setIsLoading(true); 
+        try { 
+            if (ongoingTempExit) { 
+                await handleEndTempExit(attendance.id, ongoingTempExit.id); 
+            } else { 
+                await handleStartTempExit(attendance.id); 
+            } 
+            onClose(); 
+        } catch (error) { 
+            setIsLoading(false); 
+        } 
+    };
+    
+    const handleNumericInputChange = (e: React.ChangeEvent<HTMLInputElement>) => { 
+        const numericValue = e.target.value.replace(/[^0-9]/g, ''); 
+        setStaffIdInput(numericValue); 
+    };
     
     if (!isOpen || !isClient) return null;
 
@@ -440,7 +648,7 @@ const ConfirmationModal: React.FC<ConfirmationModalProps> = ({ isOpen, onGoBack,
 };
 
 interface RemoveWeekOffModalProps {
-  weekOffRecord: AttendanceRecordTypeFE | null;
+  weekOffRecord: EnrichedAttendanceRecord | null;
   onCancel: () => void;
   onConfirm: () => void;
 }
@@ -468,18 +676,19 @@ const Attendance: React.FC = () => {
   const { data: session } = useSession();
   const userPermissions = useMemo(() => session?.user?.role?.permissions || [], [session]);
   const canManageAttendance = useMemo(() => hasPermission(userPermissions, PERMISSIONS.STAFF_ATTENDANCE_MANAGE), [userPermissions]);
-  const { staffMembers, loadingStaff, attendanceRecordsFE, loadingAttendance, errorAttendance, fetchAttendanceRecords, checkInStaff, checkOutStaff, startTemporaryExit, endTemporaryExit, applyWeekOff, removeWeekOff } = useStaff();
+  const { staffMembers, loadingStaff, attendanceRecordsFE, loadingAttendance, errorAttendance, fetchAttendanceRecords, checkInStaff, checkOutStaff, startTemporaryExit, endTemporaryExit, applyWeekOff, removeWeekOff, removeShiftWeekOff } = useStaff();
   
   const [searchTerm, setSearchTerm] = useState('');
   const [dailyRequiredHours, setDailyRequiredHours] = useState(9); 
-  const [positionHoursMap, setPositionHoursMap] = useState<Map<string, number>>(new Map());
   const [settingsLoading, setSettingsLoading] = useState(true); 
   const [isAttendanceModalOpen, setIsAttendanceModalOpen] = useState(false);
   const [showWeekOffModal, setShowWeekOffModal] = useState(false);
   const [showConfirmModal, setShowConfirmModal] = useState(false);
   const [pendingCheckOutData, setPendingCheckOutData] = useState<{ attendanceId: string; staffName: string; requiredHours: number } | null>(null);
-  const [weekOffToRemove, setWeekOffToRemove] = useState<AttendanceRecordTypeFE | null>(null);
+  const [weekOffToRemove, setWeekOffToRemove] = useState<EnrichedAttendanceRecord | null>(null);
   const [viewingStaffDetails, setViewingStaffDetails] = useState<StaffMember | null>(null);
+  const [viewingStaffShifts, setViewingStaffShifts] = useState<ShiftRecord[]>([]);
+  const [todayShiftsMap, setTodayShiftsMap] = useState<Map<string, ShiftRecord>>(new Map());
 
   useEffect(() => {
     const fetchInitialRecords = () => {
@@ -500,39 +709,207 @@ const Attendance: React.FC = () => {
         setSettingsLoading(true);
         const headers = new Headers({ 'Content-Type': 'application/json', 'x-tenant-id': session.user.tenantId });
         try {
-          const [shopSettingsResponse, positionHoursResponse] = await Promise.all([ fetch('/api/settings', { headers }), fetch('/api/settings/position-hours', { headers }) ]);
+          const shopSettingsResponse = await fetch('/api/settings', { headers });
           const shopSettingsResult = await shopSettingsResponse.json();
-          if (shopSettingsResult.success && shopSettingsResult.data?.settings) { setDailyRequiredHours(shopSettingsResult.data.settings.defaultDailyHours); } 
-          else { throw new Error(shopSettingsResult.error || "Failed to fetch default settings."); }
-          const positionHoursResult = await positionHoursResponse.json();
-          if (positionHoursResult.success && Array.isArray(positionHoursResult.data)) {
-              const map = new Map<string, number>();
-              positionHoursResult.data.forEach((setting: { positionName: string, requiredHours: number }) => { map.set(setting.positionName, setting.requiredHours); });
-              setPositionHoursMap(map);
-          } else if (!positionHoursResult.success) { console.warn("Could not load position-specific hour settings:", positionHoursResult.error); }
-        } catch (error) { console.error("Error fetching settings:", error); toast.error(error instanceof Error ? error.message : "Could not load required hour settings.");
-        } finally { setSettingsLoading(false); }
+          if (shopSettingsResult.success && shopSettingsResult.data?.settings) { 
+              setDailyRequiredHours(shopSettingsResult.data.settings.defaultDailyHours); 
+          } else { 
+              throw new Error(shopSettingsResult.error || "Failed to fetch default settings."); 
+          }
+        } catch (error) { 
+            console.error("Error fetching settings:", error); 
+            toast.error(error instanceof Error ? error.message : "Could not load required hour settings.");
+        } finally { 
+            setSettingsLoading(false); 
+        }
       };
+
+      const fetchTodayShifts = async () => {
+        if (!session?.user?.tenantId) return;
+        const headers = new Headers({ 'x-tenant-id': session.user.tenantId });
+        const todayStr = format(new Date(), 'yyyy-MM-dd');
+        try {
+            const response = await fetch(`/api/shifts?startDate=${todayStr}&endDate=${todayStr}`, { headers });
+            if (!response.ok) return;
+            const result = await response.json();
+            if (result.success && Array.isArray(result.data)) {
+                const map = new Map<string, ShiftRecord>(result.data.map((shift: ShiftRecord) => [shift.employeeId, shift]));
+                setTodayShiftsMap(map);
+            }
+        } catch (error) {
+            console.warn("Could not fetch today's shifts for attendance view.", error);
+        }
+      };
+
       fetchAllSettings();
+      fetchTodayShifts();
   }, [session]);
   
-  const todayAttendanceMap = useMemo(() => { const map = new Map<string, AttendanceRecordTypeFE>(); const todayStart = startOfDay(new Date()); for (const record of attendanceRecordsFE) { if (isEqual(startOfDay(record.date), todayStart)) { map.set(record.staff.id, record); } } return map; }, [attendanceRecordsFE]);
   const activeStaffMembers = useMemo(() => staffMembers.filter((staff: StaffMember) => staff.status === 'active'), [staffMembers]);
-  const filteredStaff = useMemo(() => { if (!searchTerm) { return activeStaffMembers; } const lowercasedFilter = searchTerm.toLowerCase(); return activeStaffMembers.filter((staff: any) => staff.name.toLowerCase().includes(lowercasedFilter) || (staff.staffIdNumber && staff.staffIdNumber.includes(lowercasedFilter))); }, [activeStaffMembers, searchTerm]);
-  const calculateFrontendWorkingMinutes = useCallback((attendance: AttendanceRecordTypeFE): number => { let totalMinutes = 0; if (attendance.checkIn && attendance.checkOut) { return attendance.totalWorkingMinutes; } else if (attendance.checkIn && !attendance.checkOut) { totalMinutes = differenceInMinutes(new Date(), attendance.checkIn); } let tempExitDeduction = 0; (attendance.temporaryExits || []).forEach((exit: TemporaryExitTypeFE) => { if (!exit.isOngoing && exit.endTime) { tempExitDeduction += exit.durationMinutes; } else if (exit.isOngoing) { tempExitDeduction += differenceInMinutes(new Date(), exit.startTime); } }); return Math.max(0, totalMinutes - tempExitDeduction); }, []);
+
+  const todayAttendanceMap = useMemo(() => {
+      const map = new Map<string, AttendanceRecordTypeFE>();
+      const today = new Date();
+      const todayStart = startOfDay(today);
+
+      for (const record of attendanceRecordsFE) {
+          if (isEqual(startOfDay(record.date), todayStart)) {
+              map.set(record.staff.id, record);
+          }
+      }
+
+      for (const staff of activeStaffMembers) {
+          if (!map.has(staff.id)) {
+              const shift = todayShiftsMap.get(staff.id);
+              if (shift && shift.isWeekOff) {
+                  map.set(staff.id, {
+                      id: `shift-week-off-${staff.id}`,
+                      staff: staff,
+                      date: today,
+                      status: 'week_off',
+                      checkIn: null,
+                      checkOut: null,
+                      totalWorkingMinutes: 0,
+                      requiredMinutes: 0,
+                      isWorkComplete: true,
+                      temporaryExits: [],
+                  } as AttendanceRecordTypeFE);
+              }
+          }
+      }
+      return map;
+  }, [attendanceRecordsFE, activeStaffMembers, todayShiftsMap]);
+  
+  const filteredStaff = useMemo(() => { 
+      if (!searchTerm) { return activeStaffMembers; } 
+      const lowercasedFilter = searchTerm.toLowerCase(); 
+      return activeStaffMembers.filter((staff: any) => staff.name.toLowerCase().includes(lowercasedFilter) || (staff.staffIdNumber && staff.staffIdNumber.includes(lowercasedFilter))); 
+  }, [activeStaffMembers, searchTerm]);
+  
+  const calculateFrontendWorkingMinutes = useCallback((attendance: AttendanceRecordTypeFE): number => { 
+      let totalMinutes = 0; 
+      if (attendance.checkIn && attendance.checkOut) { 
+          return attendance.totalWorkingMinutes; 
+      } else if (attendance.checkIn && !attendance.checkOut) { 
+          totalMinutes = differenceInMinutes(new Date(), attendance.checkIn); 
+      } 
+      let tempExitDeduction = 0; 
+      (attendance.temporaryExits || []).forEach((exit: TemporaryExitTypeFE) => { 
+          if (!exit.isOngoing && exit.endTime) { 
+              tempExitDeduction += exit.durationMinutes; 
+          } else if (exit.isOngoing) { 
+              tempExitDeduction += differenceInMinutes(new Date(), exit.startTime); 
+          } 
+      }); 
+      return Math.max(0, totalMinutes - tempExitDeduction); 
+  }, []);
+  
   const getTodayAttendance = (staffIdToFind: string): AttendanceRecordTypeFE | undefined => { return todayAttendanceMap.get(staffIdToFind); };
-  const handleCheckIn = async (staff: StaffMember) => { try { await checkInStaff(staff.id, dailyRequiredHours); toast.success('Successfully checked in!'); } catch (err) { toast.error(err instanceof Error ? err.message : 'Check-in failed'); } };
-  const handleCheckOutAttempt = async (attendanceId: string, staffId: string, staffName: string) => { const attendance = todayAttendanceMap.get(staffId); if (!attendance || attendance.checkOut) return; if (attendance.temporaryExits?.some(exit => exit.isOngoing)) { toast.error("Please end the ongoing temporary exit before checking out."); return; } const estimatedMinutes = calculateFrontendWorkingMinutes(attendance); const requiredMinutes = attendance.requiredMinutes || (dailyRequiredHours * 60); if (estimatedMinutes < requiredMinutes) { setPendingCheckOutData({ attendanceId, staffName, requiredHours: requiredMinutes / 60 }); setShowConfirmModal(true); } else { await confirmCheckOut(attendanceId, requiredMinutes / 60); } };
-  const confirmCheckOut = async (attendanceId: string, requiredHours: number) => { try { await checkOutStaff(attendanceId, requiredHours); toast.success('Successfully checked out!'); } catch (err) { toast.error(err instanceof Error ? err.message : 'Check-out failed'); } finally { setPendingCheckOutData(null); setShowConfirmModal(false); } };
+  
+    const handleCheckIn = async (staff: StaffMember) => {
+        const shift = todayShiftsMap.get(staff.id);
+        let requiredHours = dailyRequiredHours; // Default
+
+        if (shift && !shift.isWeekOff && shift.shiftTiming) {
+            const shiftMinutes = calculateMinutesFromShiftTiming(shift.shiftTiming);
+            if (shiftMinutes > 0) {
+                requiredHours = shiftMinutes / 60;
+            }
+        }
+
+        try {
+            await checkInStaff(staff.id, requiredHours);
+            toast.success('Successfully checked in!');
+        } catch (err) {
+            toast.error(err instanceof Error ? err.message : 'Check-in failed');
+        }
+    };
+  
+  const handleCheckOutAttempt = async (attendanceId: string, staffId: string, staffName: string) => { 
+      const attendance = todayAttendanceMap.get(staffId); 
+      if (!attendance || attendance.checkOut) return; 
+      if (attendance.temporaryExits?.some(exit => exit.isOngoing)) { 
+          toast.error("Please end the ongoing temporary exit before checking out."); 
+          return; 
+      } 
+      const estimatedMinutes = calculateFrontendWorkingMinutes(attendance); 
+      const requiredMinutes = attendance.requiredMinutes || (dailyRequiredHours * 60); 
+      if (estimatedMinutes < requiredMinutes) { 
+          setPendingCheckOutData({ attendanceId, staffName, requiredHours: requiredMinutes / 60 }); 
+          setShowConfirmModal(true); 
+      } else { 
+          await confirmCheckOut(attendanceId, requiredMinutes / 60); 
+      } 
+  };
+  
+  const confirmCheckOut = async (attendanceId: string, requiredHours: number) => { 
+      try { 
+          await checkOutStaff(attendanceId, requiredHours); 
+          toast.success('Successfully checked out!'); 
+      } catch (err) { 
+          toast.error(err instanceof Error ? err.message : 'Check-out failed'); 
+      } finally { 
+          setPendingCheckOutData(null); 
+          setShowConfirmModal(false); 
+      } 
+  };
+
   const handleStartTempExit = async (attendanceId: string) => { try { await startTemporaryExit(attendanceId, ''); toast.success('Temporary exit started.'); } catch (err) { toast.error(err instanceof Error ? err.message : 'Starting temp exit failed'); } };
   const handleEndTempExit = async (attendanceId: string, tempExitId: string) => { try { await endTemporaryExit(attendanceId, tempExitId); toast.success('Temporary exit ended.'); } catch (err) { toast.error(err instanceof Error ? err.message : 'Ending temp exit failed'); } };
-  const handleConfirmRemoveWeekOff = async () => { if (!weekOffToRemove) return; try { await removeWeekOff(weekOffToRemove.id); toast.success(`Week off for ${weekOffToRemove.staff.name} has been removed.`); } catch (err) { toast.error(err instanceof Error ? err.message : "Failed to remove week off."); } finally { setWeekOffToRemove(null); } };
+  
+    const handleConfirmRemoveWeekOff = async () => {
+        if (!weekOffToRemove) return;
+        try {
+            if (weekOffToRemove.isFromShift) {
+                await removeShiftWeekOff(weekOffToRemove.staff.id, weekOffToRemove.date);
+            } else {
+                await removeWeekOff(weekOffToRemove.id);
+            }
+            toast.success(`Week off for ${weekOffToRemove.staff.name} has been removed.`);
+        } catch (err) {
+            toast.error(err instanceof Error ? err.message : "Failed to remove week off.");
+        } finally {
+            setWeekOffToRemove(null);
+        }
+    };
 
-  // Main screen renderer
+
+  const handleViewStaffDetails = async (staff: StaffMember) => {
+    setViewingStaffDetails(staff);
+    setViewingStaffShifts([]); 
+
+    if (!session?.user?.tenantId) return;
+    const headers = new Headers({ 'x-tenant-id': session.user.tenantId });
+
+    try {
+        const yearStart = format(startOfYear(new Date()), 'yyyy-MM-dd');
+        const yearEnd = format(endOfYear(new Date()), 'yyyy-MM-dd');
+        
+        const response = await fetch(`/api/shifts?employeeId=${staff.id}&startDate=${yearStart}&endDate=${yearEnd}`, { headers });
+        if (!response.ok) throw new Error('Failed to fetch shifts from server.');
+        
+        const data = await response.json();
+        if (data.success) {
+            setViewingStaffShifts(data.data);
+        } else {
+            throw new Error(data.error || "Could not load shift data.");
+        }
+    } catch (error) {
+        toast.error(error instanceof Error ? error.message : "An unknown error occurred while fetching shifts.");
+        setViewingStaffShifts([]);
+    }
+  };
+
   if (viewingStaffDetails) {
     return (
       <div className="p-4 md:p-8 bg-gray-50 min-h-screen">
-          <StaffAttendanceReport staff={viewingStaffDetails} allRecords={attendanceRecordsFE} onBack={() => setViewingStaffDetails(null)} onSelectWeekOffToRemove={setWeekOffToRemove} positionHoursMap={positionHoursMap} defaultDailyHours={dailyRequiredHours}/>
+          <StaffAttendanceReport 
+              staff={viewingStaffDetails} 
+              allRecords={attendanceRecordsFE} 
+              shifts={viewingStaffShifts} 
+              onBack={() => setViewingStaffDetails(null)} 
+              onSelectWeekOffToRemove={(record) => setWeekOffToRemove(record as EnrichedAttendanceRecord)}
+          />
            <RemoveWeekOffModal
               weekOffRecord={weekOffToRemove}
               onCancel={() => setWeekOffToRemove(null)}
@@ -551,26 +928,18 @@ const Attendance: React.FC = () => {
         </div>
         <div className="flex-shrink-0 flex items-center gap-3">
           {canManageAttendance && (<Button onClick={() => setIsAttendanceModalOpen(true)} icon={<UserCheck size={16}/>}>Mark Attendance</Button>)}
-          {canManageAttendance && (<Button variant="outline" onClick={() => setShowWeekOffModal(true)}>Apply Week Off</Button>)}
+          {canManageAttendance && (
+            <Button variant="outline" onClick={() => setShowWeekOffModal(true)}>Apply Week Off</Button>
+          )}
         </div>
       </div>
 
       {errorAttendance && <div className="bg-red-100 border-l-4 border-red-500 text-red-700 p-4 rounded-r-lg" role="alert"><p>{errorAttendance}</p></div>}
       
-      <div className="bg-white p-4 rounded-xl shadow-sm border flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="bg-white p-4 rounded-xl shadow-sm border flex items-center justify-between gap-4">
         <div className="relative flex-1">
           <Search className="w-5 h-5 text-gray-400 absolute left-4 top-1/2 -translate-y-1/2" />
           <input type="text" placeholder="Search by staff name or ID..." className="pl-12 pr-4 py-2.5 w-full form-input" value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)} />
-        </div>
-        <div className="flex items-center gap-2">
-            <label htmlFor="dailyHours" className="text-sm font-medium text-gray-700 whitespace-nowrap">Default Daily Hours:</label>
-            <input 
-                type="number" 
-                id="dailyHours" 
-                value={settingsLoading ? '...' : dailyRequiredHours} 
-                readOnly 
-                className="w-20 border-gray-300 rounded-lg shadow-sm bg-gray-100 text-sm px-3 py-2 text-gray-900 font-semibold" 
-            />
         </div>
       </div>
 
@@ -600,8 +969,20 @@ const Attendance: React.FC = () => {
                 {filteredStaff.map((staff) => { 
                   const todayAttendance = getTodayAttendance(staff.id); 
                   const workingMinutes = todayAttendance ? (todayAttendance.checkOut ? todayAttendance.totalWorkingMinutes : calculateFrontendWorkingMinutes(todayAttendance)) : 0;
-                  const requiredMinutesForStaff = todayAttendance?.requiredMinutes || (dailyRequiredHours * 60);
-                  const remainingMinutes = Math.max(0, requiredMinutesForStaff - workingMinutes);
+                  const todayShift = todayShiftsMap.get(staff.id);
+                  
+                  let requiredMinutesForStaff: number | null = null;
+                  let isRequirementSet = false;
+
+                  if (todayAttendance && todayAttendance.checkIn) {
+                      requiredMinutesForStaff = todayAttendance.requiredMinutes;
+                      isRequirementSet = true;
+                  } else if (todayShift) {
+                      requiredMinutesForStaff = todayShift.isWeekOff ? 0 : calculateMinutesFromShiftTiming(todayShift.shiftTiming);
+                      isRequirementSet = true;
+                  }
+                  
+                  const remainingMinutes = Math.max(0, (requiredMinutesForStaff || 0) - workingMinutes);
                   const staffWithId = staff as StaffMemberWithId;
                   const mobileCellStyle = "block lg:table-cell py-2 px-4 lg:py-4 lg:px-6 text-sm text-right lg:text-left before:content-[attr(data-label)] before:font-bold before:float-left lg:before:content-none";
                   const requiredCellStyle = `${mobileCellStyle} ${remainingMinutes > 0 && workingMinutes > 0 && !todayAttendance?.isWorkComplete ? 'text-red-600' : (todayAttendance?.isWorkComplete ? 'text-green-600' : 'text-gray-700')}`;
@@ -612,7 +993,7 @@ const Attendance: React.FC = () => {
                             <div className="flex items-center">
                                 <Avatar src={staff.image} name={staff.name} className="h-11 w-11" />
                                 <div className="ml-4">
-                                    <div className="text-base font-bold text-gray-900 truncate cursor-pointer hover:text-purple-700 hover:underline" onClick={() => setViewingStaffDetails(staff)} title={`View attendance report for ${staff.name}`}>{staff.name}</div>
+                                    <div className="text-base font-bold text-gray-900 truncate cursor-pointer hover:text-purple-700 hover:underline" onClick={() => handleViewStaffDetails(staff)} title={`View attendance report for ${staff.name}`}>{staff.name}</div>
                                     <div className="text-xs text-gray-500">{staff.position}</div>
                                 </div>
                             </div>
@@ -623,7 +1004,18 @@ const Attendance: React.FC = () => {
                                 (todayAttendance.status === 'week_off' && !todayAttendance.checkOut) ? 
                                 <span className="px-2.5 py-1 inline-flex text-xs leading-5 font-semibold rounded-md bg-cyan-100 text-cyan-800">Week Off</span> : 
                                 <span className={`px-2.5 py-1 inline-flex text-xs leading-5 font-semibold rounded-md ${todayAttendance.isWorkComplete ? 'bg-green-100 text-green-800' : 'bg-orange-100 text-orange-800'}`}>
-                                    {(todayAttendance.status === 'week_off' ? 'Present' : todayAttendance.status).charAt(0).toUpperCase() + (todayAttendance.status === 'week_off' ? 'present' : todayAttendance.status).slice(1).replace('_', ' ')}
+                                    {
+                                        // ====================================================================================
+                                        // --- MODIFICATION: Change status text in main attendance table ---
+                                        // ====================================================================================
+                                        (() => {
+                                            const status = todayAttendance.status;
+                                            if (status === 'on_leave') return 'Early Leave';
+                                            
+                                            const statusText = (status === 'week_off' ? 'Present' : status);
+                                            return statusText.charAt(0).toUpperCase() + statusText.slice(1).replace('_', ' ');
+                                        })()
+                                    }
                                     {!todayAttendance.isWorkComplete && ' (Incomplete)'}
                                 </span>
                             ) : 
@@ -640,10 +1032,11 @@ const Attendance: React.FC = () => {
                         </td>
                         <td data-label="Working:" className={`${mobileCellStyle} font-semibold text-gray-900`}>{formatDuration(workingMinutes)}</td>
                         <td data-label="Required:" className={requiredCellStyle}>
-                            {todayAttendance?.isWorkComplete ? 
-                                <span className="flex items-center justify-end lg:justify-start text-green-600 font-semibold"><CheckCircle size={16} className="mr-1.5"/>Completed</span> : 
-                                (remainingMinutes > 0 && workingMinutes > 0 ? `${formatDuration(remainingMinutes)} remaining` : formatDuration(requiredMinutesForStaff))
-                            }
+                           {
+                            (!isRequirementSet || (requiredMinutesForStaff === 0 && !todayAttendance?.isWorkComplete)) ? <span className="text-gray-400">Not Assigned</span> :
+                            todayAttendance?.isWorkComplete ? <span className="flex items-center justify-end lg:justify-start text-green-600 font-semibold"><CheckCircle size={16} className="mr-1.5"/>Completed</span> : 
+                            (remainingMinutes > 0 && workingMinutes > 0 ? `${formatDuration(remainingMinutes)} remaining` : formatDuration(requiredMinutesForStaff))
+                           }
                         </td>
                         <td data-label="Temp Exits:" className={mobileCellStyle}>
                             {todayAttendance?.temporaryExits && todayAttendance.temporaryExits.length > 0 ? (
@@ -686,7 +1079,13 @@ const Attendance: React.FC = () => {
         handleEndTempExit={handleEndTempExit} 
       />
       
-      {showWeekOffModal && <ApplyWeekOffModal staffMembers={activeStaffMembers} attendanceRecords={attendanceRecordsFE} onClose={() => setShowWeekOffModal(false)} onApply={applyWeekOff} />}
+      {showWeekOffModal && <ApplyWeekOffModal 
+          staffMembers={activeStaffMembers} 
+          attendanceRecords={attendanceRecordsFE} 
+          shiftsForDate={todayShiftsMap}
+          onClose={() => setShowWeekOffModal(false)} 
+          onApply={applyWeekOff} 
+      />}
       
       <ConfirmationModal
         isOpen={showConfirmModal && !!pendingCheckOutData}

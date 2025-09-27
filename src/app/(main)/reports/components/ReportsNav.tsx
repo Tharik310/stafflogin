@@ -6,10 +6,13 @@ import { cn } from '@/lib/utils';
 
 const reportLinks = [
   { href: '/reports/appointment-report', label: 'Appointment Report' },
+  { href: '/reports/attendance-report', label: 'Attendance Report' },
+  { href: '/reports/eb-report', label: 'EB Report' },
+  { href: '/reports', label: 'Sales Report' },
   // ▼▼▼ ADD THIS LINE ▼▼▼
-  { href: '/reports/eb-report', label: 'EB Report' }, 
+  { href: '/reports/services', label: 'Service Sales Report' },
+  { href: '/reports/products', label: 'Product Sales Report' },
   // ▲▲▲ END OF ADDITION ▲▲▲
-  { href: '/reports', label: 'Sales Report' }, 
   { href: '/reports/gift-card-sold', label: 'Gift Card Sold' },
   { href: '/reports/gift-card-redemption', label: 'Gift Card Redemption' },
   { href: '/reports/package-sales', label: 'Package Sales' },
