@@ -11,7 +11,7 @@ import {
 import { useStaff, StaffMember, SalaryRecordType } from '../../../../context/StaffContext';
 import Card from '../../../../components/ui/Card';
 import Button from '../../../../components/ui/Button';
-import { format, parseISO, getDaysInMonth, getDay } from 'date-fns';
+import { format, parseISO, startOfMonth, endOfMonth } from 'date-fns';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import * as XLSX from 'xlsx';
@@ -41,6 +41,51 @@ interface PaymentDetailSidebarProps {
   onSelectPastPayment: (record: SalaryRecordType) => void;
   onClose: () => void;
 }
+
+// --- HELPER FUNCTIONS FOR SHIFT CALCULATION (Copied from Attendance Page) ---
+const parseTimeToMinutes = (timeStr: string): number => {
+    const trimmedTimeStr = timeStr.trim();
+    const match = trimmedTimeStr.match(/(\d{1,2}):?(\d{2})?\s*(AM|PM)/i);
+
+    if (!match) {
+        const timeParts24 = trimmedTimeStr.split(':');
+        const hours24 = parseInt(timeParts24[0], 10);
+        const minutes24 = parseInt(timeParts24[1] || '0', 10);
+        if (!isNaN(hours24) && !isNaN(minutes24)) {
+            return hours24 * 60 + minutes24;
+        }
+        return NaN;
+    }
+
+    let hours = parseInt(match[1], 10);
+    const minutes = parseInt(match[2] || '0', 10);
+    const period = match[3].toUpperCase();
+
+    if (period === 'PM' && hours !== 12) {
+        hours += 12;
+    } else if (period === 'AM' && hours === 12) {
+        hours = 0;
+    }
+
+    return hours * 60 + minutes;
+};
+
+const calculateMinutesFromShiftTiming = (timing: string): number => {
+    if (!timing || !timing.includes('-')) return 0;
+    try {
+        const [startStr, endStr] = timing.split('-');
+        const startMinutes = parseTimeToMinutes(startStr);
+        const endMinutes = parseTimeToMinutes(endStr);
+        if (isNaN(startMinutes) || isNaN(endMinutes) || endMinutes <= startMinutes) {
+            return 0;
+        }
+        return endMinutes - startMinutes;
+    } catch (e) {
+        console.error("Error parsing shift timing:", timing, e);
+        return 0;
+    }
+};
+
 
 const PaymentDetailSidebar: React.FC<PaymentDetailSidebarProps> = ({ record, allPaidRecords, onSelectPastPayment, onClose }) => {
   const [isVisible, setIsVisible] = useState(false);
@@ -157,7 +202,6 @@ const Salary: React.FC = () => {
     const [isModalLoading, setIsModalLoading] = useState(false);
     const [shopSettings, setShopSettings] = useState<ShopSettings | null>(null);
     const [selectedPaymentRecord, setSelectedPaymentRecord] = useState<SalaryRecordType | null>(null);
-    const [positionHoursMap, setPositionHoursMap] = useState<Map<string, number>>(new Map());
   
     const months = useMemo(() => ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'], []);
     const years = useMemo(() => {
@@ -171,39 +215,19 @@ const Salary: React.FC = () => {
           toast.error(errorMsg);
           throw new Error(errorMsg);
       }
-
       const headers = new Headers(options.headers || {});
       headers.set('x-tenant-id', tenantId);
       if (options.body && !headers.has('Content-Type')) {
           headers.set('Content-Type', 'application/json');
       }
-
       return fetch(url, { ...options, headers });
     }, [tenantId]);
   
     useEffect(() => {
-        const fetchPositionHours = async () => {
-            if (!tenantId) return;
-            try {
-                const res = await tenantAwareFetch('/api/settings/position-hours');
-                const result = await res.json();
-                if (result.success && Array.isArray(result.data)) {
-                    const map = new Map<string, number>();
-                    result.data.forEach((setting: { positionName: string, requiredHours: number }) => {
-                        map.set(setting.positionName, setting.requiredHours);
-                    });
-                    setPositionHoursMap(map);
-                }
-            } catch (error) {
-                console.error("Could not fetch position hours settings.", error);
-            }
-        };
-
-        fetchPositionHours();
         if (fetchSalaryRecords) {
             fetchSalaryRecords({ populateStaff: 'true' });
         }
-    }, [fetchSalaryRecords, tenantId]);
+    }, [fetchSalaryRecords]);
     
     const enrichedSalaryRecords = useMemo(() => {
       if (!salaryRecords.length || !staffMembers.length) {
@@ -291,7 +315,8 @@ const Salary: React.FC = () => {
     };
   
     // ====================================================================================
-    // --- CORRECTED FUNCTION: THIS IS THE ONLY SECTION THAT HAS BEEN CHANGED ---
+    // --- UPDATED FUNCTION: THIS IS THE ONLY SECTION THAT HAS BEEN CHANGED ---
+    // This function now calculates the monthly target hours from Shift Management.
     // ====================================================================================
     const handleConfirmProcessOrUpdate = async () => {
         if (!processingStaff || !shopSettings) {
@@ -305,18 +330,31 @@ const Salary: React.FC = () => {
         
         let totalMonthWorkingHours = 0;
         let totalMonthOvertimeHours = 0;
+        let targetHours = 0;
 
-        // Get the target hours for the staff's position from the map.
-        // This ensures you use the correct monthly target (e.g., 110 hours).
-        const targetHours = positionHoursMap.get(processingStaff.position) || 0;
-
-        if (targetHours === 0) {
-            toast.error(`Monthly Target Hours are not set for position: "${processingStaff.position}". Please set it in the settings.`);
-            setButtonLoadingStates(prev => ({ ...prev, [processingStaff.id]: { processing: false } }));
-            return;
-        }
+        const monthStartDate = startOfMonth(new Date(currentYear, currentMonthIndex));
+        const monthEndDate = endOfMonth(new Date(currentYear, currentMonthIndex));
     
         try {
+            // --- UPDATED LOGIC: Fetch shifts for the month to calculate target hours ---
+            const shiftsRes = await tenantAwareFetch(`/api/shifts?startDate=${format(monthStartDate, 'yyyy-MM-dd')}&endDate=${format(monthEndDate, 'yyyy-MM-dd')}`);
+            const shiftsResult = await shiftsRes.json();
+
+            if (shiftsResult.success && Array.isArray(shiftsResult.data)) {
+                const staffShifts = shiftsResult.data.filter((s: any) => s.employeeId === processingStaff.id && !s.isWeekOff);
+                const totalMinutes = staffShifts.reduce((sum: number, shift: any) => sum + calculateMinutesFromShiftTiming(shift.shiftTiming), 0);
+                targetHours = totalMinutes / 60;
+            } else {
+                throw new Error(shiftsResult.error || "Could not fetch shift data.");
+            }
+            // --- END OF UPDATED LOGIC ---
+
+            if (targetHours === 0) {
+                toast.error(`No shifts assigned for ${processingStaff.name} in ${months[currentMonthIndex]}. Please assign shifts to process salary.`);
+                setButtonLoadingStates(prev => ({ ...prev, [processingStaff.id]: { processing: false } }));
+                return;
+            }
+    
             // Fetch all necessary attendance data in parallel
             const [attendanceDetailsRes, otHoursRes] = await Promise.all([
                 tenantAwareFetch(`/api/attendance?action=getTotalHoursForMonth&staffId=${processingStaff.id}&year=${currentYear}&month=${months[currentMonthIndex]}`),
@@ -338,8 +376,8 @@ const Salary: React.FC = () => {
                 toast.warn(`Could not fetch overtime hours. Error: ${otHoursResult.error}`);
             }
     
-        } catch (e) {
-            toast.error("Network error fetching attendance data.");
+        } catch (e: any) {
+            toast.error(e.message || "Network error fetching required data.");
             setButtonLoadingStates(prev => ({ ...prev, [processingStaff.id]: { processing: false } }));
             return;
         }
@@ -347,7 +385,7 @@ const Salary: React.FC = () => {
         // Step 1: Calculate Regular (Non-OT) Hours
         const regularHours = Math.max(0, totalMonthWorkingHours - totalMonthOvertimeHours);
     
-        // Step 2: Calculate the Hourly Rate
+        // Step 2: Calculate the Hourly Rate (now based on Shift Management target hours)
         const hourlyRate = targetHours > 0 ? fixedSalary / targetHours : 0;
     
         // Step 3: Calculate the "Calc. Base" Salary using ONLY regular hours
@@ -400,7 +438,7 @@ const Salary: React.FC = () => {
         finally { setButtonLoadingStates(prev => ({ ...prev, [processingStaff.id]: { processing: false } })); setProcessingStaff(null); setEditingRecord(null); }
     };
     // ====================================================================================
-    // --- END OF CORRECTED FUNCTION ---
+    // --- END OF UPDATED FUNCTION ---
     // ====================================================================================
 
     const handlePayNow = async (record: SalaryRecordType, staff: StaffMember) => {

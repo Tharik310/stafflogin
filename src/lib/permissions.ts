@@ -204,6 +204,12 @@ export const PERMISSIONS = {
   REPORT_ISSUE_COMPLIANCE_MANAGE: 'reports:issue_compliance:manage',
   REPORT_ISSUE_LIBRARY_READ: 'reports:issue_dashboard:read',
   REPORT_ISSUE_LIBRARY_MANAGE: 'reports:issue_dashboard:manage',
+  REPORT_PRODUCT_READ: 'report:product:read',
+  REPORT_PRODUCT_MANAGE: 'report:product:manage', // For exporting
+  REPORT_SERVICE_READ: 'report:service:read',
+  REPORT_SERVICE_MANAGE: 'report:service:manage',
+   REPORT_ATTENDANCE_READ: 'report:attendance:read',
+  REPORT_ATTENDANCE_MANAGE: 'report:attendance:manage', // For exporting
   // ▲▲▲ END OF ADDITION ▲▲▲
   // Tenant Permissions
   TENANTS_CREATE: 'tenants:create',
@@ -413,7 +419,13 @@ export const ALL_PERMISSIONS = [
   { permission: PERMISSIONS.REPORT_ISSUE_LIBRARY_READ, description: 'View Issue Dashboard Report', category: PERMISSION_CATEGORIES.REPORTS_ACCESS },
   { permission: PERMISSIONS.REPORT_ISSUE_LIBRARY_MANAGE, description: 'Download Issue Dashboard Report (Excel/PDF)', category: PERMISSION_CATEGORIES.REPORTS_ACCESS },
   // ▲▲▲ END OF ADDITION ▲▲▲
-
+  { permission: PERMISSIONS.REPORT_PRODUCT_READ, description: 'View Product Report', category: PERMISSION_CATEGORIES.REPORTS_ACCESS },
+  { permission: PERMISSIONS.REPORT_PRODUCT_MANAGE, description: 'Download Product Report (Excel/PDF)', category: PERMISSION_CATEGORIES.REPORTS_ACCESS },
+  { permission: PERMISSIONS.REPORT_SERVICE_READ, description: 'View Service Report', category: PERMISSION_CATEGORIES.REPORTS_ACCESS },
+  { permission: PERMISSIONS.REPORT_SERVICE_MANAGE, description: 'Download service Report (Excel/PDF)', category: PERMISSION_CATEGORIES.REPORTS_ACCESS },
+  { permission: PERMISSIONS.REPORT_ATTENDANCE_READ, description: 'View Attendance Report', category: PERMISSION_CATEGORIES.REPORTS_ACCESS },
+  { permission: PERMISSIONS.REPORT_ATTENDANCE_MANAGE, description: 'Download Attendance Report (Excel/PDF)', category: PERMISSION_CATEGORIES.REPORTS_ACCESS },
+ 
   // Alerts Management
   { permission: PERMISSIONS.ALERTS_CREATE, description: 'Create alerts', category: PERMISSION_CATEGORIES.ALERTS_MANAGEMENT },
   { permission: PERMISSIONS.ALERTS_READ, description: 'Read alerts', category: PERMISSION_CATEGORIES.ALERTS_MANAGEMENT },

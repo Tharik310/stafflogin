@@ -58,7 +58,8 @@ export interface StaffContextType {
   startTemporaryExit: (attendanceId: string, reason: string) => Promise<TemporaryExitTypeFE>;
   endTemporaryExit: (attendanceId: string, tempExitId: string) => Promise<TemporaryExitTypeFE>;
   applyWeekOff: (payload: { staffIds: string[]; date: Date }) => Promise<void>;
-  removeWeekOff: (attendanceId: string) => Promise<void>;
+  removeWeekOff: (attendanceId: string, isFromShift?: boolean) => Promise<void>;
+  removeShiftWeekOff: (staffId: string, date: Date) => Promise<void>; // ✅ ADD THIS LINE
   performanceRecords: PerformanceRecordType[]; loadingPerformance: boolean; errorPerformance: string | null; fetchPerformanceRecords: (filter: { month?: string; year?: number; staffId?: string }) => Promise<void>; recordPerformance: (payload: NewPerformanceRecordPayload) => Promise<void>;
   salaryRecords: SalaryRecordType[]; loadingSalary: boolean; errorSalary: string | null; fetchSalaryRecords: (filter?: { staffId?: string; year?: number; month?: string; populateStaff?: 'true' | 'false' | boolean; }) => Promise<void>;
   processSalary: (payload: ProcessSalaryPayload) => Promise<SalaryRecordType>;
@@ -462,6 +463,47 @@ export const StaffProvider: React.FC<StaffProviderProps> = ({ children }) => {
       setLoadingAttendance(false);
     }
   }, [tenantAwareFetch]);
+  
+  // ✅ FIX: Added the missing removeShiftWeekOff function
+  const removeShiftWeekOff = useCallback(async (staffId: string, date: Date) => {
+    setLoadingAttendance(true);
+    setErrorAttendance(null);
+    try {
+        const payload = [{
+            employeeId: staffId,
+            date: format(date, 'yyyy-MM-dd'),
+            isWeekOff: false, // Set to false to remove the week off
+            shiftTiming: '', // You may want to clear the timing too
+        }];
+
+        const response = await tenantAwareFetch('/api/shifts', {
+            method: 'POST',
+            body: JSON.stringify(payload)
+        });
+
+        if (!response.ok) {
+            throw await handleApiResponseError(response, 'Failed to update shift schedule');
+        }
+
+        const result = await response.json();
+        if (!result.success) {
+            throw new Error(result.error || 'API failed to update shift');
+        }
+        
+        // Refresh attendance data to reflect the change
+        await fetchAttendanceRecords({ year: date.getFullYear(), month: date.getMonth() + 1 });
+
+    } catch (err) {
+        const error = err instanceof Error ? err : new Error('Unknown error removing scheduled week off');
+        setErrorAttendance(error.message);
+        toast.error(error.message);
+        console.error('Error removing shift week off:', error);
+        throw error;
+    } finally {
+        setLoadingAttendance(false);
+    }
+}, [tenantAwareFetch, fetchAttendanceRecords]);
+
 
   const fetchPerformanceRecords = useCallback(async (filter: { month?: string; year?: number; staffId?: string }) => {
     setLoadingPerformance(true);
@@ -591,6 +633,7 @@ export const StaffProvider: React.FC<StaffProviderProps> = ({ children }) => {
     advancePayments, loadingAdvancePayments, errorAdvancePayments, fetchAdvancePayments, requestAdvance, updateAdvanceStatus,
     attendanceRecordsFE, loadingAttendance, errorAttendance, fetchAttendanceRecords, checkInStaff, checkOutStaff, startTemporaryExit, endTemporaryExit, applyWeekOff,
     removeWeekOff,
+    removeShiftWeekOff, // ✅ Add the new function to the context value
     performanceRecords, loadingPerformance, errorPerformance, fetchPerformanceRecords, recordPerformance,
     salaryRecords, loadingSalary, errorSalary, fetchSalaryRecords, processSalary, markSalaryAsPaid,
     updateStaffPassword,

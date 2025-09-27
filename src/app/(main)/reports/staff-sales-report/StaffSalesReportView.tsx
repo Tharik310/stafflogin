@@ -2,9 +2,9 @@
 
 import React, { useState, useEffect, useMemo, Fragment, useCallback } from 'react';
 import { useSession } from 'next-auth/react';
-import { format, startOfMonth } from 'date-fns';
+import { format } from 'date-fns';
 import { toast } from 'react-toastify';
-import { User, IndianRupee, Wrench, ShoppingCart, Gift, Package, Award, Calendar, Search, FileDown, X, Loader2, Hash } from 'lucide-react';
+import { Search, FileDown, X, Loader2 } from 'lucide-react';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import * as XLSX from 'xlsx';
@@ -71,13 +71,10 @@ const StaffDetailDrawer: React.FC<{ staffData: StaffSaleRecord | null; onClose: 
                             {sortedDays.length > 0 ? sortedDays.map(date => {
                                 const dayData = staffData!.dailyBreakdown[date];
                                 const allSales = [...dayData.service, ...dayData.product, ...dayData.giftCard, ...dayData.package, ...dayData.membership];
-                                
                                 const dailyGrossSales = allSales.reduce((sum, item) => sum + item.price, 0);
-                                
                                 const dailyProratedDiscount = totalGrossSalesForPeriod > 0
                                     ? (staffData!.totalDiscount * dailyGrossSales) / totalGrossSalesForPeriod
                                     : 0;
-                                
                                 const dailyNetSales = dailyGrossSales - dailyProratedDiscount;
 
                                 return (
@@ -127,7 +124,7 @@ export default function StaffSalesReportView({ initialData, initialError }: Staf
     const [reportData, setReportData] = useState<StaffSaleRecord[]>(initialData);
     const [isLoading, setIsLoading] = useState(false);
     const [error, setError] = useState<string | null>(initialError || null);
-    const [startDate, setStartDate] = useState<Date>(startOfMonth(new Date()));
+    const [startDate, setStartDate] = useState<Date>(new Date());
     const [endDate, setEndDate] = useState<Date>(new Date());
     const [searchTerm, setSearchTerm] = useState('');
     const [selectedStaff, setSelectedStaff] = useState<StaffSaleRecord | null>(null);
@@ -138,10 +135,7 @@ export default function StaffSalesReportView({ initialData, initialError }: Staf
     }, [reportData, searchTerm]);
 
     const fetchReport = useCallback(async () => {
-        if (!session?.user?.tenantId) {
-            toast.error("Tenant identification failed. Your session may be invalid.");
-            return;
-        }
+        if (!session?.user?.tenantId) { return; }
         setIsLoading(true);
         setError(null);
         try {
@@ -157,7 +151,6 @@ export default function StaffSalesReportView({ initialData, initialError }: Staf
             const data = await res.json();
             if (!data.success) throw new Error(data.message);
             setReportData(data.data);
-            toast.success("Report data refreshed!");
         } catch (err: any) {
             setError(err.message);
             toast.error(err.message);
@@ -165,13 +158,12 @@ export default function StaffSalesReportView({ initialData, initialError }: Staf
             setIsLoading(false);
         }
     }, [session, startDate, endDate]);
-
+    
     useEffect(() => {
-        if (initialError) {
-            setError(initialError);
-        }
-    }, [initialError]);
+        if (sessionStatus === 'authenticated') { fetchReport(); }
+    }, [sessionStatus, fetchReport]);
 
+    // ✨ --- THIS IS THE FIX --- ✨
     const handleExport = (type: 'pdf' | 'excel') => {
         const doc = new jsPDF({ orientation: 'landscape' });
         const tableColumn = [
@@ -179,23 +171,25 @@ export default function StaffSalesReportView({ initialData, initialError }: Staf
             "Service Sales", "Product Sales", "Gift Card Sales", "Package Sales", "Membership Sales",
             "Total Discount", "Total Sales"
         ];
-        const tableRows = filteredData.map(item => [
-            item.name,
-            item.staffIdNumber || 'N/A',
-            item.billCount,
-            item.serviceCount,
-            item.productCount,
-            item.membershipCount,
-            formatCurrency(item.service),
-            formatCurrency(item.product),
-            formatCurrency(item.giftCard),
-            formatCurrency(item.package),
-            formatCurrency(item.membership),
-            formatCurrency(item.totalDiscount),
-            formatCurrency(item.totalSales)
-        ]);
 
         if (type === 'pdf') {
+            // For PDF, format numbers as simple strings to avoid character issues.
+            const tableRows = filteredData.map(item => [
+                item.name,
+                item.staffIdNumber || 'N/A',
+                item.billCount,
+                item.serviceCount,
+                item.productCount,
+                item.membershipCount,
+                item.service.toFixed(2),
+                item.product.toFixed(2),
+                item.giftCard.toFixed(2),
+                item.package.toFixed(2),
+                item.membership.toFixed(2),
+                item.totalDiscount.toFixed(2),
+                item.totalSales.toFixed(2)
+            ]);
+
             autoTable(doc, {
                 head: [tableColumn],
                 body: tableRows,
@@ -207,6 +201,23 @@ export default function StaffSalesReportView({ initialData, initialError }: Staf
             });
             doc.save('staff_sales_report.pdf');
         } else if (type === 'excel') {
+            // For Excel, use raw numbers to allow for calculations.
+            const tableRows = filteredData.map(item => [
+                item.name,
+                item.staffIdNumber || 'N/A',
+                item.billCount,
+                item.serviceCount,
+                item.productCount,
+                item.membershipCount,
+                item.service,
+                item.product,
+                item.giftCard,
+                item.package,
+                item.membership,
+                item.totalDiscount,
+                item.totalSales
+            ]);
+
             const ws = XLSX.utils.aoa_to_sheet([tableColumn, ...tableRows]);
             const wb = XLSX.utils.book_new();
             XLSX.utils.book_append_sheet(wb, ws, "Staff Sales");
@@ -214,8 +225,8 @@ export default function StaffSalesReportView({ initialData, initialError }: Staf
         }
     };
 
-    if (sessionStatus === 'loading') {
-        return <div className="p-6 text-center flex items-center justify-center"><Loader2 className="animate-spin mr-2" />Loading session...</div>;
+    if (sessionStatus === 'loading' && !reportData.length) {
+        return <div className="p-6 text-center flex items-center justify-center h-screen"><Loader2 className="animate-spin mr-2" />Loading Report...</div>;
     }
 
     if (sessionStatus === 'unauthenticated' || !hasPermission(userPermissions, PERMISSIONS.REPORT_STAFF_SALES_READ)) {
@@ -239,7 +250,9 @@ export default function StaffSalesReportView({ initialData, initialError }: Staf
                 <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
                     <input type="date" value={format(startDate, 'yyyy-MM-dd')} onChange={(e) => setStartDate(new Date(e.target.value))} className="p-2 border border-gray-300 rounded-md" />
                     <input type="date" value={format(endDate, 'yyyy-MM-dd')} onChange={(e) => setEndDate(new Date(e.target.value))} className="p-2 border border-gray-300 rounded-md" />
-                    <Button onClick={fetchReport} disabled={isLoading}>{isLoading ? 'Loading...' : 'Fetch Report'}</Button>
+                    <Button onClick={() => { toast.info("Fetching new data..."); fetchReport(); }} disabled={isLoading}>
+                        {isLoading ? <><Loader2 className="animate-spin mr-2"/> Working...</> : 'Fetch Report'}
+                    </Button>
                 </div>
             </header>
 
@@ -272,11 +285,11 @@ export default function StaffSalesReportView({ initialData, initialError }: Staf
                             <th className="p-4 text-right text-xs font-semibold text-gray-500 uppercase">Total Sales</th>
                         </tr></thead>
                         <tbody className="divide-y">
-                            {isLoading ? <tr><td colSpan={13} className="text-center p-10">Loading...</td></tr> :
-                             error ? <tr><td colSpan={13} className="text-center p-10 text-red-500">{error}</td></tr> :
+                            {isLoading ? <tr><td colSpan={13} className="text-center p-10"><div className="flex justify-center items-center"><Loader2 className="animate-spin mr-2"/>Loading fresh data...</div></td></tr> :
+                             error ? <tr><td colSpan={13} className="text-center p-10 text-red-500">Error: {error}</td></tr> :
+                             filteredData.length === 0 ? <tr><td colSpan={13} className="text-center p-10 text-gray-500">No sales data found for the selected criteria.</td></tr> :
                              filteredData.map(staff => (
                                 <tr key={staff.staffId} className="hover:bg-gray-50 cursor-pointer" onClick={() => setSelectedStaff(staff)}>
-                                    {/* --- THIS IS THE FIX --- */}
                                     <td className="p-4 whitespace-nowrap"><div className="font-semibold text-indigo-600">{staff.name}</div></td>
                                     <td className="p-4 whitespace-nowrap text-gray-600">{staff.staffIdNumber}</td>
                                     <td className="p-4 text-center font-medium">{staff.billCount}</td>
