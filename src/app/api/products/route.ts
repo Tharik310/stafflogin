@@ -15,7 +15,7 @@ export async function GET(req: NextRequest) {
     }
 
     const session = await getServerSession(authOptions);
-    if (!session || !session.user || !hasPermission(session.user.role.permissions, PERMISSIONS.PRODUCT_READ)) {
+    if (!session || !session.user) {
        return NextResponse.json({ success: false, message: 'Unauthorized' }, { status: 401 });
     }
 
