@@ -9,7 +9,8 @@ import {
   PencilIcon,
   Cog6ToothIcon,
   ClockIcon,
-  PrinterIcon, 
+  PrinterIcon,
+  TrashIcon, // <-- 1. Import the TrashIcon
 } from '@heroicons/react/24/outline';
 import BookAppointmentForm from './components/BookAppointmentForm';
 import { NewBookingData } from './components/BookAppointmentForm/types';
@@ -25,7 +26,7 @@ import { Tooltip } from 'react-tooltip';
 import 'react-tooltip/dist/react-tooltip.css';
 import Receipt from '@/components/Receipt';
 
-// --- TYPE DEFINITIONS ---
+// --- TYPE DEFINITIONS --- (No changes needed here)
 interface BusinessDetails {
   name: string;
   address: string;
@@ -36,12 +37,12 @@ interface BusinessDetails {
 interface AppointmentWithCustomer {
   _id: string;
   id: string;
-  customerId: any; 
+  customerId: any;
   stylistId: any;
   appointmentDateTime: string;
   createdAt: string;
   notes?: string;
-  status: 'Appointment' | 'Waiting for Service'|'Checked-In' | 'Checked-Out' | 'Paid' | 'Cancelled' | 'No-Show';
+  status: 'Appointment' | 'Waiting for Service' | 'Checked-In' | 'Checked-Out' | 'Paid' | 'Cancelled' | 'No-Show';
   appointmentType: 'Online' | 'Offline';
   serviceIds?: Array<{ _id: string; name: string; price: number; membershipRate?: number; duration: number; }>;
   productIds?: Array<{ _id: string; name: string; price: number; membershipRate?: number; }>;
@@ -63,6 +64,42 @@ interface AppointmentWithCustomer {
   }[];
   isLocked: boolean;
 }
+// Place this component inside your AppointmentPage.tsx file, before the AppointmentPage component itself.
+
+interface ConfirmationToastProps {
+  closeToast?: () => void; // react-toastify passes this prop automatically
+  onConfirm: () => void;
+  message: string;
+}
+
+const ConfirmationToast: React.FC<ConfirmationToastProps> = ({ closeToast, onConfirm, message }) => {
+  const handleConfirm = () => {
+    onConfirm();
+    if (closeToast) {
+      closeToast();
+    }
+  };
+
+  return (
+    <div className="flex flex-col gap-2">
+      <p className="text-sm font-medium">{message}</p>
+      <div className="flex gap-3 mt-2">
+        <button
+          onClick={handleConfirm}
+          className="px-3 py-1.5 text-xs font-semibold text-white bg-red-600 rounded-md hover:bg-red-700"
+        >
+          Yes, Delete
+        </button>
+        <button
+          onClick={closeToast}
+          className="px-3 py-1.5 text-xs font-semibold text-gray-700 bg-gray-200 rounded-md hover:bg-gray-300"
+        >
+          Cancel
+        </button>
+      </div>
+    </div>
+  );
+};
 
 const getStatusColor = (status: string) => {
   switch (status) {
@@ -76,12 +113,15 @@ const getStatusColor = (status: string) => {
   }
 };
 
-const AppointmentCard: FC<{ 
-  appointment: AppointmentWithCustomer; 
-  onEdit: (appt: AppointmentWithCustomer) => void; 
+// --- Updated AppointmentCard to handle delete ---
+const AppointmentCard: FC<{
+  appointment: AppointmentWithCustomer;
+  onEdit: (appt: AppointmentWithCustomer) => void;
+  onDelete: (appointmentId: string) => void; // <-- Add onDelete prop
   canUpdate: boolean;
+  canDelete: boolean; // <-- Add canDelete prop
   onReprint: (invoiceId: string) => void;
-}> = ({ appointment, onEdit, canUpdate, onReprint }) => {
+}> = ({ appointment, onEdit, onDelete, canUpdate, canDelete, onReprint }) => {
     const customerName = appointment.customerId?.name || 'N/A';
     const customerPhone = appointment.customerId?.phoneNumber || 'N/A';
     const stylistName = appointment.stylistId?.name || 'N/A';
@@ -113,6 +153,16 @@ const AppointmentCard: FC<{
                 {appointment.finalAmount != null && <div className="flex justify-between"><span className="text-gray-500">Amount:</span> <span className="font-bold text-green-600">₹{appointment.finalAmount.toFixed(2)}</span></div>}
             </div>
             <div className="flex justify-end items-center gap-2">
+                {/* Add the delete button for mobile view */}
+                {canDelete && (
+                    <button
+                        onClick={(e) => { e.stopPropagation(); onDelete(appointment._id); }}
+                        className="p-2 text-red-600 hover:text-red-800 rounded-full hover:bg-red-50 transition-colors"
+                        aria-label="Delete Appointment"
+                    >
+                        <TrashIcon className="w-5 h-5" />
+                    </button>
+                )}
                 {isActionable && canUpdate ? (
                     isPaid ? (
                         <>
@@ -125,8 +175,8 @@ const AppointmentCard: FC<{
                                <PrinterIcon className="w-5 h-5" />
                             </button>
                           )}
-                          <button 
-                            onClick={() => onEdit(appointment)} 
+                          <button
+                            onClick={() => onEdit(appointment)}
                             disabled={appointment.isLocked}
                             className="px-3 py-1 text-xs font-semibold rounded-full flex items-center gap-1.5 text-orange-800 bg-orange-100 hover:bg-orange-200 disabled:bg-gray-200 disabled:text-gray-500 disabled:cursor-not-allowed"
                           >
@@ -240,7 +290,7 @@ export default function AppointmentPage() {
         fetchAppointments();
       } catch (err: any) { toast.error(err.message); throw err; }
   };
-  
+
   const handleEditAppointment = (appointment: AppointmentWithCustomer) => {
     if (appointment.status === 'Paid') {
       setSelectedAppointmentForBilling(appointment);
@@ -267,6 +317,48 @@ export default function AppointmentPage() {
       }
     } catch (err: any) { toast.error(err.message); throw err; }
   };
+
+  // <-- 2. Add the delete handler function -->
+  const handleDeleteAppointment = async (appointmentId: string) => {
+  // 1. Define the function that will perform the actual deletion.
+  //    This is what runs when the user clicks "Yes, Delete".
+  const performDelete = async () => {
+    try {
+      const response = await tenantFetch(`/api/appointment/${appointmentId}`, {
+        method: 'DELETE',
+      });
+
+      const result = await response.json();
+
+      if (!response.ok) {
+        throw new Error(result.message || 'Failed to delete the appointment.');
+      }
+
+      toast.success(result.message || 'Appointment deleted successfully!');
+      // Refresh the appointments list to reflect the deletion
+      fetchAppointments();
+
+    } catch (err: any) {
+      toast.error(err.message);
+    }
+  };
+
+  // 2. Display the confirmation toast.
+  //    We render our custom component inside the toast and pass the performDelete function to it.
+  toast.warn(
+    <ConfirmationToast
+      message="Are you sure you want to permanently delete this appointment and its related data?"
+      onConfirm={performDelete}
+    />,
+    {
+      toastId: `delete-confirm-${appointmentId}`, // Prevents duplicate toasts for the same item
+      closeOnClick: false, // Prevents closing the toast by clicking on it
+      autoClose: false,    // The toast will not close automatically
+      draggable: false,    // The toast cannot be dragged away
+      position: "top-center",
+    }
+  );
+};
 
   const handleFinalizeBill = async (finalPayload: FinalizeBillingPayload) => {
     if (!selectedAppointmentForBilling) { throw new Error("No appointment selected for billing."); }
@@ -300,23 +392,16 @@ export default function AppointmentPage() {
       setInvoiceForPrint(null);
     }
   };
-  
-  // =================================================================
-  // THIS IS THE CRITICAL FIX
-  // =================================================================
+
   useEffect(() => {
     if (invoiceForPrint) {
-      // Add a small delay to ensure the portal content renders before printing
       const timer = setTimeout(() => {
         window.print();
-        setInvoiceForPrint(null); // Clean up after print dialog is triggered
-      }, 100); // 100ms is a safe delay
-
-      // Cleanup function to clear the timeout if the component unmounts
+        setInvoiceForPrint(null);
+      }, 100);
       return () => clearTimeout(timer);
     }
   }, [invoiceForPrint]);
-
 
   const handleCloseBillingModal = () => {
     setIsBillingModalOpen(false);
@@ -325,29 +410,37 @@ export default function AppointmentPage() {
   };
 
   const handleFilterChange = (newStatus: string) => { setStatusFilter(newStatus); };
+
+  // <-- 3. Add the delete permission check -->
   const canCreateAppointments = session && (hasPermission(session.user.role.permissions, PERMISSIONS.APPOINTMENTS_MANAGE) || hasPermission(session.user.role.permissions, PERMISSIONS.APPOINTMENTS_CREATE));
   const canUpdateAppointments = session && (hasPermission(session.user.role.permissions, PERMISSIONS.APPOINTMENTS_MANAGE) || hasPermission(session.user.role.permissions, PERMISSIONS.APPOINTMENTS_UPDATE));
+  const canDeleteAppointments = session && (hasPermission(session.user.role.permissions, PERMISSIONS.APPOINTMENTS_MANAGE) || hasPermission(session.user.role.permissions, PERMISSIONS.APPOINTMENTS_DELETE));
+
   const goToPage = (page: number) => { if (page >= 1 && page <= totalPages) setCurrentPage(page); };
 
   return (
     <>
       <div className="bg-gray-50/50 p-4 sm:p-6">
-        {/* Your entire visible page UI is here */}
+        {/* Header */}
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-8 gap-4">
           <h1 className="text-2xl md:text-3xl font-bold text-gray-900">Appointments</h1>
           {canCreateAppointments && (<button onClick={() => setIsBookAppointmentModalOpen(true)} className="w-full sm:w-auto px-4 py-2.5 bg-black text-white rounded-lg flex items-center justify-center gap-2 hover:bg-gray-800"><PlusIcon className="h-5 w-5" /><span>Book Appointment</span></button>)}
         </div>
+        
+        {/* Filters */}
         <div className="mb-6 flex flex-wrap items-center gap-4">
           <div className="flex-grow w-full md:flex-1"><input type="text" placeholder="Search by client or stylist..." value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)} className="w-full p-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-black/50" /></div>
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-4 w-full md:w-auto"><div className="flex items-center gap-2"><label htmlFor="startDate" className="text-sm font-medium text-gray-700 shrink-0">From:</label><input type="date" id="startDate" value={startDate} onChange={(e) => setStartDate(e.target.value)} className="p-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-black/50 text-sm w-full" /></div><div className="flex items-center gap-2"><label htmlFor="endDate" className="text-sm font-medium text-gray-700 shrink-0">To:</label><input type="date" id="endDate" value={endDate} onChange={(e) => setEndDate(e.target.value)} className="p-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-black/50 text-sm w-full" min={startDate} /></div></div>
           <div className="w-full md:w-auto"><div className="flex items-center space-x-1 bg-gray-100 p-1 rounded-lg overflow-x-auto">{['All', 'Appointment', 'Checked-In', 'Checked-Out', 'Paid', 'Cancelled', 'No-Show'].map((status) => (<button key={status} onClick={() => handleFilterChange(status)} className={`px-3 py-1.5 text-sm font-medium rounded-md transition-colors whitespace-nowrap ${statusFilter === status ? 'bg-white text-black shadow-sm' : 'text-gray-600 hover:bg-gray-200'}`}>{status}</button>))}</div></div>
         </div>
 
+        {/* Appointments List */}
         <div>
           {isLoading && (<div className="p-10 text-center text-gray-500">Loading appointments...</div>)}
           {!isLoading && allAppointments.length === 0 && (<div className="p-10 text-center text-gray-500">{searchTerm || statusFilter !== 'All' || startDate || endDate ? 'No appointments match criteria.' : 'No appointments scheduled.'}</div>)}
           {!isLoading && allAppointments.length > 0 && (
             isDesktop ? (
+              // Desktop Table View
               <div className="bg-white rounded-xl shadow-sm overflow-hidden border border-gray-200">
                 <div className="overflow-x-auto">
                 <table className="w-full text-sm text-left">
@@ -386,7 +479,22 @@ export default function AppointmentPage() {
                           <td className="px-2 py-4 text-center"><span className={`px-2 py-1 text-xs font-semibold rounded-full whitespace-nowrap ${getStatusColor(appointment.status)}`}>{appointment.status}</span></td>
                           <td className="px-6 py-4 whitespace-nowrap">{appointment.finalAmount != null ? (<div className="cursor-help" data-tooltip-id="app-tooltip" data-tooltip-html={`<b>Payment Split</b><br />${paymentSummary}`} data-tooltip-place="top"><div className="font-semibold text-green-600">₹{appointment.finalAmount.toFixed(2)}</div>{(appointment.membershipDiscount ?? 0) > 0 && (<div className="text-xs text-green-500">Saved ₹{appointment.membershipDiscount!.toFixed(2)}</div>)}</div>) : (<span className="text-gray-400">-</span>)}</td>
                           <td className="px-6 py-4 whitespace-nowrap">{billingStaffName}</td>
-                          <td className="px-6 py-4 text-right"><div className="flex items-center justify-end gap-2">{isActionable && canUpdateAppointments ? (isPaid ? (<> {appointment.invoiceId && (<button onClick={() => handleReprint(appointment.invoiceId!._id)} className="p-1.5 text-gray-500 hover:text-black rounded-full hover:bg-gray-100 transition-colors" data-tooltip-id="app-tooltip" data-tooltip-content="Reprint Bill"><PrinterIcon className="w-4 h-4" /></button>)}<button onClick={() => handleEditAppointment(appointment)} disabled={appointment.isLocked} className="px-3 py-1 text-xs font-semibold rounded-full flex items-center gap-1.5 whitespace-nowrap text-orange-800 bg-orange-100 hover:bg-orange-200 disabled:bg-gray-200 disabled:text-gray-500 disabled:cursor-not-allowed" data-tooltip-id="app-tooltip" data-tooltip-content={appointment.isLocked ? "Day is closed, bill cannot be corrected." : "Correct this bill"}><Cog6ToothIcon className="w-4 h-4" /> <span>Correct Bill</span></button> </>) : (<button onClick={() => handleEditAppointment(appointment)} className="px-3 py-1 text-xs font-semibold text-blue-800 bg-blue-100 rounded-full hover:bg-blue-200 flex items-center gap-1 whitespace-nowrap"><PencilIcon className="w-3 h-3" /> Edit</button>)) : (!isActionable && <span className="px-3 py-1 text-xs text-gray-500 whitespace-nowrap">No Actions</span> )}</div></td>
+                          <td className="px-6 py-4 text-right">
+                            <div className="flex items-center justify-end gap-1">
+                              {/* <-- 4. Add the delete button to the table row --> */}
+                              {canDeleteAppointments && (
+                                <button
+                                  onClick={() => handleDeleteAppointment(appointment._id)}
+                                  className="p-2 text-red-500 hover:text-red-700 rounded-full hover:bg-red-50 transition-colors"
+                                  data-tooltip-id="app-tooltip"
+                                  data-tooltip-content="Delete Appointment"
+                                >
+                                  <TrashIcon className="w-5 h-5" />
+                                </button>
+                              )}
+                              {isActionable && canUpdateAppointments ? (isPaid ? (<> {appointment.invoiceId && (<button onClick={() => handleReprint(appointment.invoiceId!._id)} className="p-2 text-gray-600 hover:text-black rounded-full hover:bg-gray-100 transition-colors" data-tooltip-id="app-tooltip" data-tooltip-content="Reprint Bill"><PrinterIcon className="w-5 h-5" /></button>)}<button onClick={() => handleEditAppointment(appointment)} disabled={appointment.isLocked} className="px-3 py-1 text-xs font-semibold rounded-full flex items-center gap-1.5 whitespace-nowrap text-orange-800 bg-orange-100 hover:bg-orange-200 disabled:bg-gray-200 disabled:text-gray-500 disabled:cursor-not-allowed" data-tooltip-id="app-tooltip" data-tooltip-content={appointment.isLocked ? "Day is closed, bill cannot be corrected." : "Correct this bill"}><Cog6ToothIcon className="w-4 h-4" /> <span>Correct</span></button> </>) : (<button onClick={() => handleEditAppointment(appointment)} className="px-3 py-1 text-xs font-semibold text-blue-800 bg-blue-100 rounded-full hover:bg-blue-200 flex items-center gap-1 whitespace-nowrap"><PencilIcon className="w-3 h-3" /> Edit</button>)) : (!isActionable && <span className="px-3 py-1 text-xs text-gray-500 whitespace-nowrap">No Actions</span> )}
+                            </div>
+                          </td>
                         </tr>
                       );
                     })}
@@ -395,15 +503,25 @@ export default function AppointmentPage() {
                 </div>
               </div>
             ) : (
+              // Mobile Card View
               <div className="space-y-4">
                 {allAppointments.map((appointment) => (
-                  <AppointmentCard key={appointment.id} appointment={appointment} onEdit={handleEditAppointment} canUpdate={!!canUpdateAppointments} onReprint={handleReprint} />
+                  <AppointmentCard
+                    key={appointment.id}
+                    appointment={appointment}
+                    onEdit={handleEditAppointment}
+                    onDelete={handleDeleteAppointment}
+                    canUpdate={!!canUpdateAppointments}
+                    canDelete={!!canDeleteAppointments}
+                    onReprint={handleReprint}
+                  />
                 ))}
               </div>
             )
           )}
         </div>
 
+        {/* Pagination */}
         {totalPages > 1 && (
             <div className="px-4 py-4 flex flex-wrap items-center justify-center gap-2 text-sm">
                 <button onClick={() => goToPage(currentPage - 1)} disabled={currentPage <= 1 || isLoading} className="px-3 py-1 border rounded-md disabled:opacity-50 flex items-center"><ChevronLeftIcon className="h-4 w-4 mr-1" />Previous</button>
@@ -411,19 +529,20 @@ export default function AppointmentPage() {
                 <button onClick={() => goToPage(currentPage + 1)} disabled={currentPage >= totalPages || isLoading} className="px-3 py-1 border rounded-md disabled:opacity-50 flex items-center">Next<ChevronRightIcon className="h-4 w-4 ml-1" /></button>
             </div>
         )}
-        
+
+        {/* Modals and Tooltip */}
         <BookAppointmentForm isOpen={isBookAppointmentModalOpen} onClose={() => setIsBookAppointmentModalOpen(false)} onBookAppointment={handleBookNewAppointment} />
         {isEditModalOpen && selectedAppointmentForEdit && (<EditAppointmentForm isOpen={isEditModalOpen} onClose={() => { setIsEditModalOpen(false); setSelectedAppointmentForEdit(null); }} appointment={selectedAppointmentForEdit} onUpdateAppointment={handleUpdateAppointment} />)}
         {isBillingModalOpen && selectedAppointmentForBilling && (<BillingModal isOpen={isBillingModalOpen} onClose={handleCloseBillingModal} appointment={selectedAppointmentForBilling} customer={selectedAppointmentForBilling.customerId} stylist={selectedAppointmentForBilling.stylistId} onFinalizeAndPay={handleFinalizeBill} />)}
         <Tooltip id="app-tooltip" variant="dark" style={{ backgroundColor: '#2D3748', color: '#FFF', borderRadius: '6px', padding: '4px 8px', fontSize: '12px' }} />
       </div>
 
-      {/* The portal renders this div directly into <body> so your CSS can find it */}
+      {/* Print Portal */}
       {isClient && invoiceForPrint && createPortal(
         <div className="print-container">
-          <Receipt 
-            invoiceData={invoiceForPrint} 
-            businessDetails={businessDetails} 
+          <Receipt
+            invoiceData={invoiceForPrint}
+            businessDetails={businessDetails}
           />
         </div>,
         document.body
