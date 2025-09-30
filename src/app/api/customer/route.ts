@@ -129,7 +129,7 @@ export async function GET(req: Request) {
               }
             },
             { $project: {
-                name: 1, phoneNumber: 1, email: 1, gender: 1, dob: 1, isMembership: 1, membershipBarcode: 1, createdAt: 1, status: 1,
+                name: 1, phoneNumber: 1, email: 1, gender: 1, survey: 1, dob: 1, isMembership: 1, membershipBarcode: 1, createdAt: 1, status: 1,
                 lastVisitDate: '$lastAppointment.appointmentDateTime',
                 lastServices: '$lastServicesDetails.name',
                 loyaltyPoints: { $reduce: { input: "$loyaltyData", initialValue: 0, in: { $add: ["$$value", { $cond: [{ $eq: ["$$this.type", "Credit"] }, "$$this.points", { $multiply: ["$$this.points", -1] }] } ] } } }
