@@ -301,7 +301,7 @@ const AddStaffPage: React.FC = () => {
                 <img src={formData.image || DEFAULT_STAFF_IMAGE} alt="Staff Preview" className="h-full w-full object-cover"/>
               </div>
               <div className="ml-5">
-                <input type="file" id="image-upload-input" accept="image/png, image/jpeg, image/webp" onChange={handleImageUpload} className="hidden" disabled={isSubmitting}/>
+                <input type="file" id="image-upload-input" accept="image/png, image/jpeg, image/webp" onChange={handleImageUpload} className="hidden" disabled={isSubmitting}  />
                 <Button type="button" variant="outline" icon={<Upload size={16} />} onClick={() => document.getElementById("image-upload-input")?.click()} disabled={isSubmitting}>Upload Photo</Button>
                 <Button type="button" variant="ghost" onClick={() => setFormData((prev) => ({ ...prev, image: DEFAULT_STAFF_IMAGE }))} disabled={isSubmitting || formData.image === DEFAULT_STAFF_IMAGE} className="ml-2 text-xs text-gray-500 hover:text-red-500 p-1" title="Reset to Default Photo">Reset</Button>
                 <p className="text-xs text-gray-500 mt-1">PNG, JPG, WEBP up to 2MB.</p>
@@ -315,15 +315,15 @@ const AddStaffPage: React.FC = () => {
           </div>
           <div>
             <IconLabel htmlFor="name" icon={<User size={14} className="text-gray-500" />} text="Full Name*"/>
-            <input id="name" name="name" type="text" required value={formData.name} onChange={handleInputChange} className="w-full rounded-md border border-gray-300 px-3 py-2 text-black focus:outline-none focus:ring-1 focus:ring-black focus:border-black disabled:bg-gray-100" disabled={isSubmitting}/>
+            <input id="name" name="name" type="text" required value={formData.name} onChange={handleInputChange} className="w-full rounded-md border border-gray-300 px-3 py-2 text-black focus:outline-none focus:ring-1 focus:ring-black focus:border-black disabled:bg-gray-100" disabled={isSubmitting} autoComplete="off" />
           </div>
           <div>
             <IconLabel htmlFor="email" icon={<Mail size={14} className="text-gray-500" />} text="Email Address"/>
-            <input id="email" name="email" type="email" value={formData.email} onChange={handleInputChange} className="w-full rounded-md border border-gray-300 px-3 py-2 text-black focus:outline-none focus:ring-1 focus:ring-black focus:border-black disabled:bg-gray-100" disabled={isSubmitting}/>
+            <input id="email" name="email" type="email" value={formData.email} onChange={handleInputChange} className="w-full rounded-md border border-gray-300 px-3 py-2 text-black focus:outline-none focus:ring-1 focus:ring-black focus:border-black disabled:bg-gray-100" disabled={isSubmitting} autoComplete="off" />
           </div>
           <div>
             <IconLabel htmlFor="phone" icon={<Phone size={14} className="text-gray-500" />} text="Phone Number*"/>
-            <input id="phone" name="phone" type="tel" required maxLength={10} value={formData.phone} onChange={handleInputChange} className="w-full rounded-md border border-gray-300 px-3 py-2 text-black focus:outline-none focus:ring-1 focus:ring-black focus:border-black disabled:bg-gray-100" disabled={isSubmitting}/>
+            <input id="phone" name="phone" type="tel" required maxLength={10} value={formData.phone} onChange={handleInputChange} className="w-full rounded-md border border-gray-300 px-3 py-2 text-black focus:outline-none focus:ring-1 focus:ring-black focus:border-black disabled:bg-gray-100" disabled={isSubmitting} autoComplete="off" />
           </div>
           <div>
             <IconLabel htmlFor="aadharNumber" icon={<Fingerprint size={14} className="text-gray-500" />} text="Aadhar Number*"/>
@@ -387,7 +387,7 @@ const AddStaffPage: React.FC = () => {
           </div>
           <div className="md:col-span-2">
             <IconLabel htmlFor="address" icon={<MapPin size={14} className="text-gray-500" />} text="Address"/>
-            <textarea id="address" name="address" rows={3} value={formData.address} onChange={handleInputChange} className="w-full rounded-md border border-gray-300 px-3 py-2 text-black focus:outline-none focus:ring-1 focus:ring-black focus:border-black disabled:bg-gray-100" disabled={isSubmitting}></textarea>
+            <textarea id="address" name="address" rows={3} value={formData.address} onChange={handleInputChange} className="w-full rounded-md border border-gray-300 px-3 py-2 text-black focus:outline-none focus:ring-1 focus:ring-black focus:border-black disabled:bg-gray-100" disabled={isSubmitting} autoComplete="off"></textarea>
           </div>
           
            <div className="md:col-span-2 border-t pt-5">
