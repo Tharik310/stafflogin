@@ -97,7 +97,9 @@ export default function ServiceFormModal({ isOpen, onClose, onSave, entityType, 
         }
 
         const data = await response.json();
-        setFoundProduct(data.success && data.data.length > 0 ? data.data[0] : null);
+        // FIX APPLIED HERE: Added a check for `data.data` to prevent the TypeError
+        // AFTER
+       setFoundProduct(data.success && data.products && data.products.length > 0 ? data.products[0] : null);
 
       } catch (error) {
         console.error("Error fetching product by SKU:", error);
