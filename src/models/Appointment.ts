@@ -52,7 +52,7 @@ const appointmentSchema = new Schema({
   stylistId: { 
     type: Schema.Types.ObjectId, 
     ref: 'Staff',
-    required: true,
+    default:null,
     index: true
   },
   

@@ -10,7 +10,7 @@ import {
   Cog6ToothIcon,
   ClockIcon,
   PrinterIcon,
-  TrashIcon, // <-- 1. Import the TrashIcon
+  TrashIcon,
 } from '@heroicons/react/24/outline';
 import BookAppointmentForm from './components/BookAppointmentForm';
 import { NewBookingData } from './components/BookAppointmentForm/types';
@@ -26,7 +26,7 @@ import { Tooltip } from 'react-tooltip';
 import 'react-tooltip/dist/react-tooltip.css';
 import Receipt from '@/components/Receipt';
 
-// --- TYPE DEFINITIONS --- (No changes needed here)
+// --- TYPE DEFINITIONS --- (No changes needed)
 interface BusinessDetails {
   name: string;
   address: string;
@@ -64,10 +64,9 @@ interface AppointmentWithCustomer {
   }[];
   isLocked: boolean;
 }
-// Place this component inside your AppointmentPage.tsx file, before the AppointmentPage component itself.
 
 interface ConfirmationToastProps {
-  closeToast?: () => void; // react-toastify passes this prop automatically
+  closeToast?: () => void;
   onConfirm: () => void;
   message: string;
 }
@@ -113,13 +112,12 @@ const getStatusColor = (status: string) => {
   }
 };
 
-// --- Updated AppointmentCard to handle delete ---
 const AppointmentCard: FC<{
   appointment: AppointmentWithCustomer;
   onEdit: (appt: AppointmentWithCustomer) => void;
-  onDelete: (appointmentId: string) => void; // <-- Add onDelete prop
+  onDelete: (appointmentId: string) => void;
   canUpdate: boolean;
-  canDelete: boolean; // <-- Add canDelete prop
+  canDelete: boolean;
   onReprint: (invoiceId: string) => void;
 }> = ({ appointment, onEdit, onDelete, canUpdate, canDelete, onReprint }) => {
     const customerName = appointment.customerId?.name || 'N/A';
@@ -153,7 +151,6 @@ const AppointmentCard: FC<{
                 {appointment.finalAmount != null && <div className="flex justify-between"><span className="text-gray-500">Amount:</span> <span className="font-bold text-green-600">₹{appointment.finalAmount.toFixed(2)}</span></div>}
             </div>
             <div className="flex justify-end items-center gap-2">
-                {/* Add the delete button for mobile view */}
                 {canDelete && (
                     <button
                         onClick={(e) => { e.stopPropagation(); onDelete(appointment._id); }}
@@ -217,6 +214,7 @@ export default function AppointmentPage() {
   const [invoiceForPrint, setInvoiceForPrint] = useState<FinalizedInvoice | null>(null);
   const [isClient, setIsClient] = useState(false);
 
+  // ... (All other hooks and functions remain unchanged) ...
   useEffect(() => {
     setIsClient(true);
   }, []);
@@ -318,10 +316,7 @@ export default function AppointmentPage() {
     } catch (err: any) { toast.error(err.message); throw err; }
   };
 
-  // <-- 2. Add the delete handler function -->
   const handleDeleteAppointment = async (appointmentId: string) => {
-  // 1. Define the function that will perform the actual deletion.
-  //    This is what runs when the user clicks "Yes, Delete".
   const performDelete = async () => {
     try {
       const response = await tenantFetch(`/api/appointment/${appointmentId}`, {
@@ -335,7 +330,6 @@ export default function AppointmentPage() {
       }
 
       toast.success(result.message || 'Appointment deleted successfully!');
-      // Refresh the appointments list to reflect the deletion
       fetchAppointments();
 
     } catch (err: any) {
@@ -343,18 +337,16 @@ export default function AppointmentPage() {
     }
   };
 
-  // 2. Display the confirmation toast.
-  //    We render our custom component inside the toast and pass the performDelete function to it.
   toast.warn(
     <ConfirmationToast
       message="Are you sure you want to permanently delete this appointment and its related data?"
       onConfirm={performDelete}
     />,
     {
-      toastId: `delete-confirm-${appointmentId}`, // Prevents duplicate toasts for the same item
-      closeOnClick: false, // Prevents closing the toast by clicking on it
-      autoClose: false,    // The toast will not close automatically
-      draggable: false,    // The toast cannot be dragged away
+      toastId: `delete-confirm-${appointmentId}`,
+      closeOnClick: false,
+      autoClose: false,
+      draggable: false,
       position: "top-center",
     }
   );
@@ -410,13 +402,13 @@ export default function AppointmentPage() {
   };
 
   const handleFilterChange = (newStatus: string) => { setStatusFilter(newStatus); };
-
-  // <-- 3. Add the delete permission check -->
+  
   const canCreateAppointments = session && (hasPermission(session.user.role.permissions, PERMISSIONS.APPOINTMENTS_MANAGE) || hasPermission(session.user.role.permissions, PERMISSIONS.APPOINTMENTS_CREATE));
   const canUpdateAppointments = session && (hasPermission(session.user.role.permissions, PERMISSIONS.APPOINTMENTS_MANAGE) || hasPermission(session.user.role.permissions, PERMISSIONS.APPOINTMENTS_UPDATE));
   const canDeleteAppointments = session && (hasPermission(session.user.role.permissions, PERMISSIONS.APPOINTMENTS_MANAGE) || hasPermission(session.user.role.permissions, PERMISSIONS.APPOINTMENTS_DELETE));
 
   const goToPage = (page: number) => { if (page >= 1 && page <= totalPages) setCurrentPage(page); };
+
 
   return (
     <>
@@ -471,7 +463,22 @@ export default function AppointmentPage() {
                       return (
                         <tr key={appointment.id} className="bg-white border-b last:border-b-0 hover:bg-gray-50">
                           <td className="px-6 py-4 whitespace-nowrap"><div>{formatDateIST(appointment.appointmentDateTime)}</div><div className="text-xs text-gray-500">{formatTimeIST(appointment.appointmentDateTime)}</div></td>
-                          <td className="px-6 py-4 font-medium text-gray-900 whitespace-nowrap"><div>{customerName}</div><div className="text-xs text-gray-500 font-normal">{customerPhone}</div>{appointment.customerId?.isMembership && (<div className="text-xs text-yellow-600 font-semibold">Member</div>)}{appointment.invoiceId && ( <div className="mt-1 text-xs text-gray-500 font-mono" > Inv: {appointment.invoiceId.invoiceNumber} </div> )}{(appointment.actualDuration || appointment.estimatedDuration) && ( <div className="mt-1 flex items-center gap-1 text-xs text-gray-500"><ClockIcon className="w-3.5 h-3.5" /><span className={appointment.actualDuration ? 'font-semibold text-gray-700' : ''}>{formatDuration(appointment.actualDuration ?? appointment.estimatedDuration)}</span></div> )}</td>
+                          <td className="px-6 py-4 font-medium text-gray-900 whitespace-nowrap">
+                            <div>{customerName}</div>
+                            <div className="text-xs text-gray-500 font-normal">{customerPhone}</div>
+                            {appointment.customerId?.isMembership && (<div className="text-xs text-yellow-600 font-semibold">Member</div>)}
+                            {appointment.invoiceId && ( <div className="mt-1 text-xs text-gray-500 font-mono" > Inv: {appointment.invoiceId.invoiceNumber} </div> )}
+                            
+                            {/* ✅ THE FIX IS HERE: Check if duration is greater than 0 */}
+                            {((appointment.actualDuration ?? appointment.estimatedDuration) > 0) && ( 
+                              <div className="mt-1 flex items-center gap-1 text-xs text-gray-500">
+                                <ClockIcon className="w-3.5 h-3.5" />
+                                <span className={appointment.actualDuration ? 'font-semibold text-gray-700' : ''}>
+                                  {formatDuration(appointment.actualDuration ?? appointment.estimatedDuration)}
+                                </span>
+                              </div> 
+                            )}
+                          </td>
                           <td className="px-6 py-4">{allItemsDisplay}</td>
                           <td className="px-6 py-4 whitespace-nowrap">{stylistName}</td>
                           <td className="px-6 py-4 whitespace-nowrap"><div>{formatDateIST(appointment.createdAt)}</div><div className="text-xs text-gray-500">{formatTimeIST(appointment.createdAt)}</div></td>
@@ -481,7 +488,6 @@ export default function AppointmentPage() {
                           <td className="px-6 py-4 whitespace-nowrap">{billingStaffName}</td>
                           <td className="px-6 py-4 text-right">
                             <div className="flex items-center justify-end gap-1">
-                              {/* <-- 4. Add the delete button to the table row --> */}
                               {canDeleteAppointments && (
                                 <button
                                   onClick={() => handleDeleteAppointment(appointment._id)}
@@ -521,7 +527,7 @@ export default function AppointmentPage() {
           )}
         </div>
 
-        {/* Pagination */}
+        {/* Pagination and Modals */}
         {totalPages > 1 && (
             <div className="px-4 py-4 flex flex-wrap items-center justify-center gap-2 text-sm">
                 <button onClick={() => goToPage(currentPage - 1)} disabled={currentPage <= 1 || isLoading} className="px-3 py-1 border rounded-md disabled:opacity-50 flex items-center"><ChevronLeftIcon className="h-4 w-4 mr-1" />Previous</button>
@@ -530,14 +536,12 @@ export default function AppointmentPage() {
             </div>
         )}
 
-        {/* Modals and Tooltip */}
         <BookAppointmentForm isOpen={isBookAppointmentModalOpen} onClose={() => setIsBookAppointmentModalOpen(false)} onBookAppointment={handleBookNewAppointment} />
         {isEditModalOpen && selectedAppointmentForEdit && (<EditAppointmentForm isOpen={isEditModalOpen} onClose={() => { setIsEditModalOpen(false); setSelectedAppointmentForEdit(null); }} appointment={selectedAppointmentForEdit} onUpdateAppointment={handleUpdateAppointment} />)}
         {isBillingModalOpen && selectedAppointmentForBilling && (<BillingModal isOpen={isBillingModalOpen} onClose={handleCloseBillingModal} appointment={selectedAppointmentForBilling} customer={selectedAppointmentForBilling.customerId} stylist={selectedAppointmentForBilling.stylistId} onFinalizeAndPay={handleFinalizeBill} />)}
         <Tooltip id="app-tooltip" variant="dark" style={{ backgroundColor: '#2D3748', color: '#FFF', borderRadius: '6px', padding: '4px 8px', fontSize: '12px' }} />
       </div>
 
-      {/* Print Portal */}
       {isClient && invoiceForPrint && createPortal(
         <div className="print-container">
           <Receipt
