@@ -5,7 +5,6 @@ import { toast } from 'react-toastify';
 import { useDebounce } from '@/hooks/useDebounce';
 import { useSession } from 'next-auth/react';
 
-// Import all types and child components from the new local structure
 import {
   AppointmentFormData, AppointmentItemState, BookAppointmentFormProps, CustomerDetails,
   CustomerSearchResult, NewBookingData, ProductFromAPI, SearchableItem,
@@ -17,7 +16,6 @@ import CustomerDetailPanel from './CustomerDetailPanel';
 import CustomerHistoryModal from './CustomerHistoryModal';
 
 export default function BookAppointmentForm({ isOpen, onClose, onBookAppointment }: BookAppointmentFormProps) {
-  // ✅ CHANGED: The type annotation is updated to include the new status.
   const initialFormData: AppointmentFormData = { 
     customerId: undefined, 
     phoneNumber: '', 
@@ -41,8 +39,13 @@ export default function BookAppointmentForm({ isOpen, onClose, onBookAppointment
   const [allServices, setAllServices] = useState<ServiceFromAPI[]>([]);
   const [allProducts, setAllProducts] = useState<ProductFromAPI[]>([]);
   const [filteredItems, setFilteredItems] = useState<SearchableItem[]>([]);
+  
   const [itemSearch, setItemSearch] = useState('');
+  const [membershipPriceSearch, setMembershipPriceSearch] = useState('');
+  
   const debouncedItemSearch = useDebounce(itemSearch, 200);
+  const debouncedMembershipPriceSearch = useDebounce(membershipPriceSearch, 200);
+
   const [customerSearchResults, setCustomerSearchResults] = useState<CustomerSearchResult[]>([]);
   const [isSearchingCustomers, setIsSearchingCustomers] = useState(false);
   const [isCustomerSelected, setIsCustomerSelected] = useState(false);
@@ -84,7 +87,7 @@ export default function BookAppointmentForm({ isOpen, onClose, onBookAppointment
     let membershipSavings = 0;
     const isMember = selectedCustomerDetails?.isMember || false;
     appointmentItems.forEach(item => {
-      const hasDiscount = isMember && item.membershipRate;
+      const hasDiscount = isMember && item.membershipRate != null;
       const price = hasDiscount ? item.membershipRate! : item.price;
       total += price;
       if (hasDiscount) {
@@ -110,6 +113,7 @@ export default function BookAppointmentForm({ isOpen, onClose, onBookAppointment
       setBarcodeQuery('');
       setSearchMode('phone');
       setItemSearch('');
+      setMembershipPriceSearch('');
       setFilteredItems([]);
       setCustomerLookupStatus('idle');
       setAssignableStaff([]);
@@ -129,18 +133,12 @@ export default function BookAppointmentForm({ isOpen, onClose, onBookAppointment
                 ]);
                 
                 const servicesData = await servicesRes.json();
-                if (servicesData.success) {
-                    setAllServices(servicesData.services || []);
-                } else {
-                    setFormError('Failed to load services.');
-                }
+                if (servicesData.success) setAllServices(servicesData.services || []);
+                else setFormError('Failed to load services.');
 
                 const productsData = await productsRes.json();
-                if (productsData.success) {
-                    setAllProducts(productsData.products || []);
-                } else {
-                    toast.warn('Could not load products.');
-                }
+                if (productsData.success) setAllProducts(productsData.products || []);
+                else toast.warn('Could not load products.');
             } catch (e) {
                 setFormError('An error occurred while loading services or products.');
             }
@@ -152,34 +150,53 @@ export default function BookAppointmentForm({ isOpen, onClose, onBookAppointment
     }
   }, [isOpen, tenantAwareFetch]);
 
+  // ===================================================================================
+  // ✅ FINAL CHANGE: Map the API's `membershipRate` to the front-end's `membershipPrice`.
+  // This makes the data consistent for filtering and display logic.
+  // ===================================================================================
   useEffect(() => {
-      const query = debouncedItemSearch.trim().toLowerCase();
+      const nameQuery = debouncedItemSearch.trim().toLowerCase();
+      const priceQuery = debouncedMembershipPriceSearch.trim().toLowerCase();
       
-      const servicesWithType: SearchableItem[] = allServices.map(s => ({ ...s, type: 'service' }));
-      const productsWithType: SearchableItem[] = allProducts.map(p => ({ ...p, type: 'product' }));
+      const servicesWithType: SearchableItem[] = allServices.map(s => ({
+        ...s,
+        membershipPrice: s.membershipRate, // Map API property to front-end property
+        type: 'service',
+      }));
+      const productsWithType: SearchableItem[] = allProducts.map(p => ({
+        ...p,
+        membershipPrice: p.membershipRate, // Map API property to front-end property
+        type: 'product',
+      }));
+
       const allSearchableItems = [...servicesWithType, ...productsWithType];
 
-      if (!query) {
-          const sorted = allSearchableItems.sort((a, b) => a.price - b.price);
-          setFilteredItems(sorted);
-          return;
+      let filtered: SearchableItem[] = [];
+
+      if (nameQuery) {
+          filtered = allSearchableItems.filter(item =>
+              item.name.toLowerCase().includes(nameQuery) ||
+              String(item.price).includes(nameQuery)
+          );
+      } else if (priceQuery) {
+          filtered = allSearchableItems.filter(item =>
+              item.membershipPrice != null && String(item.membershipPrice).includes(priceQuery)
+          );
       }
 
-      const filtered = allSearchableItems.filter(item =>
-          item.name.toLowerCase().includes(query) ||
-          String(item.price).includes(query)
-      );
       const sorted = filtered.sort((a, b) => a.price - b.price);
       setFilteredItems(sorted);
-  }, [debouncedItemSearch, allServices, allProducts]);
 
-  // ✅ CHANGED: The condition is updated to trigger for the new walk-in status.
+  }, [debouncedItemSearch, debouncedMembershipPriceSearch, allServices, allProducts]);
+
   useEffect(() => {
     if (formData.status === 'Waiting for Service') {
       setFormData(prev => ({ ...prev, date: getCurrentDate(), time: getCurrentTime() }));
     }
   }, [formData.status]);
-
+  
+  // ... (rest of the component is unchanged and correct)
+  
   const handleUpdateItem = (_tempId: string, updates: Partial<ServiceAppointmentItem>) => {
     setAppointmentItems(prev => prev.map(a => {
         if (a._tempId === _tempId && a.type === 'service') {
@@ -429,10 +446,10 @@ export default function BookAppointmentForm({ isOpen, onClose, onBookAppointment
             const newService: ServiceAppointmentItem = {
                 _tempId: Date.now().toString(),
                 itemId: item._id,
-                serviceId: item._id, // For submission payload
+                serviceId: item._id,
                 itemName: item.name,
                 price: item.price,
-                membershipRate: item.membershipRate,
+                membershipRate: item.membershipPrice,
                 duration: item.duration || 0,
                 stylistId: '',
                 type: 'service',
@@ -446,12 +463,13 @@ export default function BookAppointmentForm({ isOpen, onClose, onBookAppointment
                 itemId: item._id,
                 itemName: item.name,
                 price: item.price,
-                membershipRate: item.membershipRate,
+                membershipRate: item.membershipPrice,
                 type: 'product',
             };
             setAppointmentItems(prev => [...prev, newProduct]);
         }
         setItemSearch('');
+        setMembershipPriceSearch('');
     }
   };
 
@@ -506,7 +524,6 @@ export default function BookAppointmentForm({ isOpen, onClose, onBookAppointment
     setAppointmentItems(prev => prev.filter(a => a._tempId !== _tempId));
   };
 
-  // ✅ CHANGED: This function is completely updated to build the correct API payload.
   const handleSubmit = async (e: FormEvent) => {
       e.preventDefault();
       setFormError(null);
@@ -529,7 +546,6 @@ export default function BookAppointmentForm({ isOpen, onClose, onBookAppointment
 
       setIsSubmitting(true);
       try {
-          // Stock checking logic remains the same
           const serviceIds = serviceItems.map(a => a.itemId);
           const productIds = appointmentItems.filter(a => a.type === 'product').map(a => a.itemId);
           const checkPayload = { serviceIds, productIds, customerGender: formData.gender as 'male' | 'female' | 'other' };
@@ -546,12 +562,7 @@ export default function BookAppointmentForm({ isOpen, onClose, onBookAppointment
           const finalServiceAssignments = serviceItems.map(a => ({ serviceId: a.serviceId, stylistId: a.stylistId, guestName: a.guestName || undefined }));
           const finalProductAssignments = appointmentItems.filter(item => item.type === 'product').map(p => ({ productId: p.itemId }));
 
-          // --- CRITICAL CHANGE: CONSTRUCT THE PAYLOAD FOR THE NEW API SCHEMA ---
-          
-          // 1. Combine date and time from the form into a single ISO 8601 string.
           const appointmentDateTimeISO = new Date(`${formData.date}T${formData.time}`).toISOString();
-
-          // 2. Build the appointmentData object field-by-field to match the NewBookingData type.
           const appointmentData: NewBookingData = {
             customerId: formData.customerId,
             phoneNumber: formData.phoneNumber,
@@ -562,13 +573,8 @@ export default function BookAppointmentForm({ isOpen, onClose, onBookAppointment
             survey: formData.survey,
             notes: formData.notes,
             status: formData.status,
-            
-            // Use the new combined datetime field
             appointmentDateTime: appointmentDateTimeISO,
-            
-            // Determine appointmentType based on the new 'Waiting for Service' status
             appointmentType: formData.status === 'Waiting for Service' ? 'Offline' : 'Online',
-            
             serviceAssignments: finalServiceAssignments,
             productAssignments: finalProductAssignments,
             redeemedItems: redeemedItems,
@@ -582,6 +588,7 @@ export default function BookAppointmentForm({ isOpen, onClose, onBookAppointment
         setIsSubmitting(false); 
       }
   };
+
 
   if (!isOpen) return null;
 
@@ -635,6 +642,8 @@ export default function BookAppointmentForm({ isOpen, onClose, onBookAppointment
                    handleRedeemItem={handleRedeemItem}
                    itemSearch={itemSearch}
                    setItemSearch={setItemSearch}
+                   membershipPriceSearch={membershipPriceSearch}
+                   setMembershipPriceSearch={setMembershipPriceSearch}
                    filteredItems={filteredItems}
                    handleAddItem={handleAddItem}
                    appointmentItems={appointmentItems}

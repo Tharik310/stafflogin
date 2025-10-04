@@ -13,6 +13,8 @@ interface AppointmentDetailsFormProps {
   handleRedeemItem: (pkg: CustomerPackage, item: CustomerPackage['remainingItems'][0]) => void;
   itemSearch: string;
   setItemSearch: (search: string) => void;
+  membershipPriceSearch: string;
+  setMembershipPriceSearch: (search: string) => void;
   filteredItems: SearchableItem[];
   handleAddItem: (item: SearchableItem) => void;
   appointmentItems: AppointmentItemState[];
@@ -25,6 +27,7 @@ interface AppointmentDetailsFormProps {
 const AppointmentDetailsForm: React.FC<AppointmentDetailsFormProps> = ({
   formData, handleChange, selectedCustomerDetails, customerPackages,
   isLoadingPackages, packageError, handleRedeemItem, itemSearch, setItemSearch,
+  membershipPriceSearch, setMembershipPriceSearch,
   filteredItems, handleAddItem, appointmentItems, handleRemoveItem, handleUpdateItem,
   total, membershipSavings
 }) => {
@@ -37,9 +40,7 @@ const AppointmentDetailsForm: React.FC<AppointmentDetailsFormProps> = ({
   return (
     <fieldset className={fieldsetClasses}>
       <legend className={legendClasses}>Schedule & Items</legend>
-      {/* =================================================================================== */}
-      {/* ✅ FINAL CHANGE: Updated the status dropdown menu.                              */}
-      {/* =================================================================================== */}
+      {/* ... (no changes to Status, Date, Time, or Packages sections) ... */}
       <div className="mt-3">
         <label htmlFor="status" className="block text-sm font-medium mb-1.5">Status <span className="text-red-500">*</span></label>
         <select 
@@ -50,48 +51,22 @@ const AppointmentDetailsForm: React.FC<AppointmentDetailsFormProps> = ({
           className={inputBaseClasses}
         >
           <option value="Appointment">Book Appointment</option>
-          {/* CHANGED: The value is now 'Waiting for Service' and the text is updated. */}
           <option value="Waiting for Service">Walk-in (Waiting for Service)</option>
         </select>
-        {/* The helper text now appears for the new status */}
         {formData.status === 'Waiting for Service' && (
           <p className="text-sm text-gray-500 mt-1">Sets appointment to current time.</p>
         )}
       </div>
-
       <div className="grid md:grid-cols-2 gap-x-6 gap-y-5 mt-5">
        <div>
             <label htmlFor="date" className="block text-sm font-medium mb-1.5">Date <span className="text-red-500">*</span></label>
-            <input 
-              id="date" 
-              type="date" 
-              name="date" 
-              value={formData.date} 
-              onChange={handleChange} 
-              required 
-              min={today}
-              // The logic to disable the input for walk-ins is now tied to the new status.
-              className={`${inputBaseClasses} ${formData.status === 'Waiting for Service' ? 'bg-gray-100 cursor-not-allowed' : ''}`} 
-              readOnly={formData.status === 'Waiting for Service'} 
-            />
+            <input id="date" type="date" name="date" value={formData.date} onChange={handleChange} required min={today} className={`${inputBaseClasses} ${formData.status === 'Waiting for Service' ? 'bg-gray-100 cursor-not-allowed' : ''}`} readOnly={formData.status === 'Waiting for Service'} />
         </div>
         <div>
             <label htmlFor="time" className="block text-sm font-medium mb-1.5">Time <span className="text-red-500">*</span></label>
-            <input 
-              id="time" 
-              type="time" 
-              name="time" 
-              value={formData.time} 
-              onChange={handleChange} 
-              required 
-              className={`${inputBaseClasses} ${formData.status === 'Waiting for Service' ? 'bg-gray-100 cursor-not-allowed' : ''}`} 
-              readOnly={formData.status === 'Waiting for Service'} 
-            />
+            <input id="time" type="time" name="time" value={formData.time} onChange={handleChange} required className={`${inputBaseClasses} ${formData.status === 'Waiting for Service' ? 'bg-gray-100 cursor-not-allowed' : ''}`} readOnly={formData.status === 'Waiting for Service'} />
         </div>
       </div>
-
-      {/* --- (No changes to the rest of the form) --- */}
-
       {selectedCustomerDetails && (customerPackages.length > 0 || isLoadingPackages) && (
         <div className="mt-5">
           <label className="block text-sm font-medium mb-1.5">Redeem from Package</label>
@@ -117,23 +92,60 @@ const AppointmentDetailsForm: React.FC<AppointmentDetailsFormProps> = ({
         </div>
       )}
 
-      <div className="mt-5">
-        <label className="block text-sm font-medium mb-1.5">Add Services or Products <span className="text-red-500">*</span></label>
-        <div className="relative">
-          <input type="text" value={itemSearch} onChange={(e) => setItemSearch(e.target.value)} placeholder="Search services or products..." className={`${inputBaseClasses} pr-8`} />
-          {itemSearch && filteredItems.length > 0 && (
-            <ul className="absolute z-20 w-full bg-white border rounded-md mt-1 max-h-40 overflow-y-auto shadow-lg">
-              {filteredItems.map((item) => (
-                <li key={`${item.type}-${item._id}`} onClick={() => handleAddItem(item)} className="px-3 py-2 text-sm hover:bg-gray-100 cursor-pointer flex justify-between items-center">
-                  <div>{item.name}<span className={`ml-2 text-xs font-semibold px-1.5 py-0.5 rounded-full ${item.type === 'service' ? 'bg-blue-100 text-blue-800' : 'bg-green-100 text-green-800'}`}>{item.type === 'service' ? 'Service' : 'Product'}</span></div>
-                  <span className="font-semibold">₹{item.price}</span>
-                </li>
-              ))}
-            </ul>
-          )}
+      <div className="mt-5 relative">
+        <div className="grid md:grid-cols-2 gap-4">
+          <div>
+            <label className="block text-sm font-medium mb-1.5">Search by Name/Price <span className="text-red-500">*</span></label>
+            <input type="text" value={itemSearch} onChange={(e) => { setItemSearch(e.target.value); setMembershipPriceSearch(''); }} placeholder="e.g., Haircut or 200" className={`${inputBaseClasses} pr-8`} />
+          </div>
+          <div>
+            <label className="block text-sm font-medium mb-1.5">Search by Membership Price</label>
+            <input type="text" value={membershipPriceSearch} onChange={(e) => { setMembershipPriceSearch(e.target.value); setItemSearch(''); }} placeholder="e.g., 450" className={`${inputBaseClasses} pr-8`} />
+          </div>
         </div>
+        
+        {/* =================================================================================== */}
+        {/* ✅ FINAL CHANGE: The display logic is now dynamic based on the active search input. */}
+        {/* =================================================================================== */}
+        {(itemSearch || membershipPriceSearch) && filteredItems.length > 0 && (
+            <ul className="absolute z-20 w-full bg-white border rounded-md mt-1 max-h-40 overflow-y-auto shadow-lg">
+              {filteredItems.map((item) => {
+                // Determine if the membership price search is active and applicable
+                const isMembershipSearchActive = membershipPriceSearch.trim() !== '' && item.membershipPrice != null;
+
+                return (
+                  <li key={`${item.type}-${item._id}`} onClick={() => handleAddItem(item)} className="px-3 py-2 text-sm hover:bg-gray-100 cursor-pointer flex justify-between items-center">
+                    <div>
+                      {item.name}
+                      <span className={`ml-2 text-xs font-semibold px-1.5 py-0.5 rounded-full ${item.type === 'service' ? 'bg-blue-100 text-blue-800' : 'bg-green-100 text-green-800'}`}>
+                        {item.type === 'service' ? 'Service' : 'Product'}
+                      </span>
+                    </div>
+                    <div className="text-right">
+                      {isMembershipSearchActive ? (
+                        // View for when searching by membership price
+                        <>
+                          <span className="font-semibold text-green-600">₹{item.membershipPrice}</span>
+                          <del className="ml-2 text-xs text-gray-400">₹{item.price}</del>
+                        </>
+                      ) : (
+                        // View for when searching by regular name/price
+                        <>
+                          <span className="font-semibold">₹{item.price}</span>
+                          {item.membershipPrice != null && item.membershipPrice < item.price && (
+                            <span className="ml-2 text-xs text-green-500">(Member: ₹{item.membershipPrice})</span>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+        )}
       </div>
 
+      {/* ... (no changes to added items list or total sections) ... */}
       <div className="mt-4 space-y-4">
         {appointmentItems.map((item, index) => (
           <div key={item._tempId} className={`p-4 rounded-lg border space-y-3 ${item.isRedeemed ? 'bg-indigo-50 border-indigo-200' : 'bg-gray-50 border-gray-200'}`}>
@@ -164,7 +176,6 @@ const AppointmentDetailsForm: React.FC<AppointmentDetailsFormProps> = ({
           </div>
         ))}
       </div>
-
       {appointmentItems.length > 0 && (
         <div className="mt-4 p-4 bg-gray-50 rounded-lg border">
           <div className="flex justify-between items-center">
