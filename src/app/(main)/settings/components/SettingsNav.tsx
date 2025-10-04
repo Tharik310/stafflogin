@@ -7,7 +7,7 @@ import { hasPermission, PERMISSIONS } from '@/lib/permissions';
 
 const settingsNavigation = [
   { 
-    name: 'Attendance Settings', 
+    name: 'OT & Extra Day Rates', 
     href: '/settings/attendancesetting',
     permission: PERMISSIONS.ATTENDANCE_SETTINGS_READ 
   },
@@ -21,11 +21,7 @@ const settingsNavigation = [
     href: '/settings/membership', 
     permission: PERMISSIONS.MEMBERSHIP_SETTINGS_READ 
   }, 
-  { 
-    name: 'Position Hours', 
-    href: '/settings/position-hours', 
-    permission: PERMISSIONS.POSITION_HOURS_SETTINGS_MANAGE 
-  },
+
   { 
     name: 'Staff ID', 
     href: '/settings/staffid', 

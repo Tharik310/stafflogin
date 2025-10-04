@@ -1,3 +1,5 @@
+// Your frontend file for the My Appointments page (e.g., app/(main)/staff/my-appointments/page.tsx)
+
 'use client';
 
 import { useState, useEffect, useCallback } from 'react';
@@ -18,6 +20,7 @@ const getStatusColor = (status: string) => {
     }
 };
 
+// START OF CHANGE 1
 interface Appointment {
     _id: string;
     status: string;
@@ -26,7 +29,9 @@ interface Appointment {
     totalDuration: number;
     date: string;
     time: string;
+    finalAmount?: number; // Add finalAmount as an optional field
 }
+// END OF CHANGE 1
 
 export default function MyAppointmentsPage() {
     const { data: session, status: sessionStatus } = useSession();
@@ -151,7 +156,16 @@ export default function MyAppointmentsPage() {
                             >
                                 <div className="flex justify-between items-start">
                                     <div>
-                                        <p className="font-bold text-lg text-gray-800 flex items-center gap-2"><User size={16} /> {apt.customerName}</p>
+                                        {/* START OF CHANGE 2 */}
+                                        <div className="flex items-center gap-4">
+                                            <p className="font-bold text-lg text-gray-800 flex items-center gap-2"><User size={16} /> {apt.customerName}</p>
+                                            {apt.status === 'Paid' && apt.finalAmount != null && (
+                                                <p className="font-bold text-lg text-green-600">
+                                                    ₹{apt.finalAmount.toFixed(2)}
+                                                </p>
+                                            )}
+                                        </div>
+                                        {/* END OF CHANGE 2 */}
                                         <span className={`px-2.5 py-1 text-xs font-semibold rounded-full mt-1 inline-block ${getStatusColor(apt.status)}`}>{apt.status}</span>
                                     </div>
                                     <div className="text-right flex-shrink-0 ml-2">

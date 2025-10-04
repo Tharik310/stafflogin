@@ -1,3 +1,5 @@
+// app/api/staff/my-appointments/route.ts
+
 import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth/next';
 import { authOptions } from '@/lib/auth';
@@ -90,6 +92,9 @@ export async function GET(request: NextRequest) {
                     minute: '2-digit',
                     hour12: true
                 }),
+                // START OF CHANGE
+                finalAmount: apt.finalAmount, // Add the final amount to the response
+                // END OF CHANGE
             };
         });
 

@@ -433,11 +433,12 @@ export default function ShiftManagementPage() {
   const goToNextWeek = useCallback(() => { setCurrentDate(prev => { const newDate = new Date(prev); newDate.setDate(newDate.getDate() + 7); return newDate; }); }, []);
 
   const dateRangeDisplay = useMemo(() => {
-    const startMonth = startDate.toLocaleDateString('en-US', { month: 'short' });
-    const startDay = startDate.getDate();
-    const endMonth = endDate.toLocaleDateString('en-US', { month: 'short' });
-    const endDay = endDate.getDate();
-    const year = startDate.getFullYear();
+    // Corrected the logic to use UTC for display, preventing timezone rollover issues.
+    const startMonth = startDate.toLocaleDateString('en-US', { month: 'short', timeZone: 'UTC' });
+    const startDay = startDate.getUTCDate();
+    const endMonth = endDate.toLocaleDateString('en-US', { month: 'short', timeZone: 'UTC' });
+    const endDay = endDate.getUTCDate();
+    const year = startDate.getUTCFullYear();
     return `${startMonth} ${startDay} - ${endMonth} ${endDay}, ${year}`;
   }, [startDate, endDate]);
 

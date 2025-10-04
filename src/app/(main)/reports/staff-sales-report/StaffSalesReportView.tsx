@@ -16,13 +16,19 @@ import { hasPermission, PERMISSIONS } from '../../../../lib/permissions';
 
 // --- Type Definitions ---
 interface SaleDetail { name: string; quantity: number; price: number; }
-interface DailyBreakdown { service: SaleDetail[]; product: SaleDetail[]; giftCard: SaleDetail[]; package: SaleDetail[]; membership: SaleDetail[]; }
+// ✨ MODIFICATION START: Added 'makeup' to the breakdown
+interface DailyBreakdown { service: SaleDetail[]; product: SaleDetail[]; giftCard: SaleDetail[]; package: SaleDetail[]; membership: SaleDetail[]; makeup: SaleDetail[]; }
+// ✨ MODIFICATION END
 export interface StaffSaleRecord {
     staffId: string;
     staffIdNumber: string;
     name: string;
     totalSales: number;
     service: number;
+    // ✨ MODIFICATION START: Added makeup fields
+    makeup: number;
+    makeupCount: number;
+    // ✨ MODIFICATION END
     product: number;
     giftCard: number;
     package: number;
@@ -70,7 +76,8 @@ const StaffDetailDrawer: React.FC<{ staffData: StaffSaleRecord | null; onClose: 
                         <div className="flex-grow p-6 overflow-y-auto space-y-6 bg-gray-50">
                             {sortedDays.length > 0 ? sortedDays.map(date => {
                                 const dayData = staffData!.dailyBreakdown[date];
-                                const allSales = [...dayData.service, ...dayData.product, ...dayData.giftCard, ...dayData.package, ...dayData.membership];
+                                // ✨ MODIFICATION: Included makeup in the daily sales list for the drawer
+                                const allSales = [...dayData.service, ...dayData.product, ...dayData.giftCard, ...dayData.package, ...dayData.membership, ...dayData.makeup];
                                 const dailyGrossSales = allSales.reduce((sum, item) => sum + item.price, 0);
                                 const dailyProratedDiscount = totalGrossSalesForPeriod > 0
                                     ? (staffData!.totalDiscount * dailyGrossSales) / totalGrossSalesForPeriod
@@ -163,25 +170,27 @@ export default function StaffSalesReportView({ initialData, initialError }: Staf
         if (sessionStatus === 'authenticated') { fetchReport(); }
     }, [sessionStatus, fetchReport]);
 
-    // ✨ --- THIS IS THE FIX --- ✨
     const handleExport = (type: 'pdf' | 'excel') => {
         const doc = new jsPDF({ orientation: 'landscape' });
+        // ✨ MODIFICATION: Added Makeup columns to export
         const tableColumn = [
-            "Staff", "Emp. Code", "Bill Count", "Svc. Count", "Prod. Count", "Mem. Count",
-            "Service Sales", "Product Sales", "Gift Card Sales", "Package Sales", "Membership Sales",
+            "Staff", "Emp. Code", "Bill Count", 
+            "Svc. Count", "Makeup Count", "Prod. Count", "Mem. Count",
+            "Service Sales", "Makeup Sales", "Product Sales", "Gift Card Sales", "Package Sales", "Membership Sales",
             "Total Discount", "Total Sales"
         ];
 
         if (type === 'pdf') {
-            // For PDF, format numbers as simple strings to avoid character issues.
             const tableRows = filteredData.map(item => [
                 item.name,
                 item.staffIdNumber || 'N/A',
                 item.billCount,
                 item.serviceCount,
+                item.makeupCount, // ✨ Added makeup count
                 item.productCount,
                 item.membershipCount,
                 item.service.toFixed(2),
+                item.makeup.toFixed(2), // ✨ Added makeup sales
                 item.product.toFixed(2),
                 item.giftCard.toFixed(2),
                 item.package.toFixed(2),
@@ -201,15 +210,16 @@ export default function StaffSalesReportView({ initialData, initialError }: Staf
             });
             doc.save('staff_sales_report.pdf');
         } else if (type === 'excel') {
-            // For Excel, use raw numbers to allow for calculations.
             const tableRows = filteredData.map(item => [
                 item.name,
                 item.staffIdNumber || 'N/A',
                 item.billCount,
                 item.serviceCount,
+                item.makeupCount, // ✨ Added makeup count
                 item.productCount,
                 item.membershipCount,
                 item.service,
+                item.makeup, // ✨ Added makeup sales
                 item.product,
                 item.giftCard,
                 item.package,
@@ -269,14 +279,17 @@ export default function StaffSalesReportView({ initialData, initialError }: Staf
 
                 <div className="overflow-x-auto">
                     <table className="min-w-full">
+                        {/* ✨ MODIFICATION START: Added Makeup columns to table header */}
                         <thead className="bg-gray-50"><tr>
                             <th className="p-4 text-left text-xs font-semibold text-gray-500 uppercase">Staff</th>
                             <th className="p-4 text-left text-xs font-semibold text-gray-500 uppercase">Emp. Code</th>
                             <th className="p-4 text-center text-xs font-semibold text-gray-500 uppercase">Bill Count</th>
                             <th className="p-4 text-center text-xs font-semibold text-gray-500 uppercase">Svc. Count</th>
+                            <th className="p-4 text-center text-xs font-semibold text-gray-500 uppercase">Makeup Count</th>
                             <th className="p-4 text-center text-xs font-semibold text-gray-500 uppercase">Prod. Count</th>
                             <th className="p-4 text-center text-xs font-semibold text-gray-500 uppercase">Mem. Count</th>
                             <th className="p-4 text-right text-xs font-semibold text-gray-500 uppercase">Service Sales</th>
+                            <th className="p-4 text-right text-xs font-semibold text-gray-500 uppercase">Makeup Sales</th>
                             <th className="p-4 text-right text-xs font-semibold text-gray-500 uppercase">Product Sales</th>
                             <th className="p-4 text-right text-xs font-semibold text-gray-500 uppercase">Gift Card Sales</th>
                             <th className="p-4 text-right text-xs font-semibold text-gray-500 uppercase">Package Sales</th>
@@ -284,19 +297,24 @@ export default function StaffSalesReportView({ initialData, initialError }: Staf
                             <th className="p-4 text-right text-xs font-semibold text-gray-500 uppercase">Total Discount</th>
                             <th className="p-4 text-right text-xs font-semibold text-gray-500 uppercase">Total Sales</th>
                         </tr></thead>
+                        {/* ✨ MODIFICATION END */}
                         <tbody className="divide-y">
-                            {isLoading ? <tr><td colSpan={13} className="text-center p-10"><div className="flex justify-center items-center"><Loader2 className="animate-spin mr-2"/>Loading fresh data...</div></td></tr> :
-                             error ? <tr><td colSpan={13} className="text-center p-10 text-red-500">Error: {error}</td></tr> :
-                             filteredData.length === 0 ? <tr><td colSpan={13} className="text-center p-10 text-gray-500">No sales data found for the selected criteria.</td></tr> :
+                            {isLoading ? <tr><td colSpan={15} className="text-center p-10"><div className="flex justify-center items-center"><Loader2 className="animate-spin mr-2"/>Loading fresh data...</div></td></tr> :
+                             error ? <tr><td colSpan={15} className="text-center p-10 text-red-500">Error: {error}</td></tr> :
+                             filteredData.length === 0 ? <tr><td colSpan={15} className="text-center p-10 text-gray-500">No sales data found for the selected criteria.</td></tr> :
                              filteredData.map(staff => (
                                 <tr key={staff.staffId} className="hover:bg-gray-50 cursor-pointer" onClick={() => setSelectedStaff(staff)}>
                                     <td className="p-4 whitespace-nowrap"><div className="font-semibold text-indigo-600">{staff.name}</div></td>
                                     <td className="p-4 whitespace-nowrap text-gray-600">{staff.staffIdNumber}</td>
                                     <td className="p-4 text-center font-medium">{staff.billCount}</td>
                                     <td className="p-4 text-center font-medium text-blue-600">{staff.serviceCount}</td>
+                                    {/* ✨ MODIFICATION START: Added makeup data cells */}
+                                    <td className="p-4 text-center font-medium text-pink-600">{staff.makeupCount}</td>
                                     <td className="p-4 text-center font-medium text-green-600">{staff.productCount}</td>
                                     <td className="p-4 text-center font-medium text-purple-600">{staff.membershipCount}</td>
                                     <td className="p-4 text-right whitespace-nowrap">{formatCurrency(staff.service)}</td>
+                                    <td className="p-4 text-right whitespace-nowrap">{formatCurrency(staff.makeup)}</td>
+                                    {/* ✨ MODIFICATION END */}
                                     <td className="p-4 text-right whitespace-nowrap">{formatCurrency(staff.product)}</td>
                                     <td className="p-4 text-right whitespace-nowrap">{formatCurrency(staff.giftCard)}</td>
                                     <td className="p-4 text-right whitespace-nowrap">{formatCurrency(staff.package)}</td>
