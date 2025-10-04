@@ -13,6 +13,11 @@ import { decrypt } from '@/lib/crypto';
 import Invoice from '@/models/invoice'
 import mongoose from 'mongoose';
 import LoyaltyTransaction from '@/models/loyaltyTransaction';
+import CustomerPackage from '@/models/CustomerPackage';       // Correct: default export
+import { GiftCard } from '@/models/GiftCard';                   // Correct: named export
+import CustomerPackageLog from '@/models/CustomerPackageLog';       // Correct: default export
+import { GiftCardLog } from '@/models/GiftCardLog';             // <-- IMPORT for middleware
+
 
 // ===================================================================================
 //  GET: Handler to fetch a single appointment by its ID (with decryption)
@@ -213,6 +218,7 @@ export async function PUT(req: NextRequest, { params }: { params: { id: string }
 // ===================================================================================
 export async function DELETE(request: NextRequest, { params }: { params: { id: string } }) {
   try {
+    const models = [CustomerPackage, GiftCard, CustomerPackageLog, GiftCardLog];
     const session = await getServerSession(authOptions);
     if (!session || !session.user) {
       return NextResponse.json({ message: 'Unauthorized' }, { status: 401 });

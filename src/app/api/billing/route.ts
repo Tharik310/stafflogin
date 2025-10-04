@@ -156,7 +156,6 @@ export async function POST(req: NextRequest) {
     dbSession.startTransaction();
     await connectToDatabase();
 
-    const lineItemsWithTenantId = items.map((item: any) => ({ ...item, tenantId: tenantId, }));
 
     const totalPaidByMethods = Object.values(paymentDetails).reduce((sum: number, amount: unknown) => sum + (Number(amount) || 0), 0);
     const giftCardAmountPaid = giftCardRedemption?.amount || 0;
@@ -213,6 +212,7 @@ export async function POST(req: NextRequest) {
       });
       await newCustomerPackage.save({ session: dbSession });
       newlySoldPackages.push(newCustomerPackage.toObject());
+      packageItem.createdDocumentId = newCustomerPackage._id;
     }
     
     const appointment = await Appointment.findOne({ _id: appointmentId, tenantId }).populate('serviceIds').session(dbSession) as (IAppointment & Document) | null;
@@ -301,6 +301,7 @@ export async function POST(req: NextRequest) {
     // =========================================================================
     // === END: INVENTORY LOGIC MODIFICATION (THE FIX) =========================
     // =========================================================================
+    const lineItemsWithTenantId = items.map((item: any) => ({ ...item, tenantId: tenantId, }));
     
     const invoice = new Invoice({ tenantId, appointmentId, customerId, stylistId, billingStaffId, lineItems: lineItemsWithTenantId, serviceTotal, productTotal, subtotal, membershipDiscount, grandTotal, paymentDetails, notes, customerWasMember, membershipGrantedDuringBilling, paymentStatus: 'Paid', manualDiscount: { type: manualDiscountType || null, value: manualDiscountValue || 0, appliedAmount: finalManualDiscountApplied || 0 }, giftCardPayment: giftCardRedemption ? { cardId: giftCardRedemption.cardId, amount: giftCardRedemption.amount } : undefined });
     await invoice.save({ session: dbSession });

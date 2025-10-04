@@ -22,6 +22,7 @@ import { createBlindIndex, generateNgrams } from '@/lib/search-indexing';
 import CustomerPackage from '@/models/CustomerPackage';
 import DayEndReport from '@/models/DayEndReport';
 
+
 // ===================================================================================
 //  GET: Handler (No Changes Needed)
 // ===================================================================================

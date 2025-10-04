@@ -58,6 +58,7 @@ const CustomerPackageSchema = new Schema<ICustomerPackage>({
   // ▲▲▲ END OF ADDITION ▲▲▲
 
 }, { timestamps: true });
+console.log('--- 2. REGISTERING CustomerPackage MODEL ---');
 
 const CustomerPackage: Model<ICustomerPackage> = mongoose.models.CustomerPackage || mongoose.model<ICustomerPackage>('CustomerPackage', CustomerPackageSchema);
 
