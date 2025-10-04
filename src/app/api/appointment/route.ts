@@ -38,9 +38,13 @@ export async function GET(req: NextRequest) {
 
     await connectToDatabase();
     
+    // Ensure models are registered
+    const models = [Appointment, Customer, Staff, Invoice, DayEndReport, ServiceItem];
+
     const { searchParams } = new URL(req.url);
     const page = parseInt(searchParams.get('page') || '1', 10);
     const limit = parseInt(searchParams.get('limit') || '10', 10);
+    // ... (rest of your search param logic is correct)
     const statusFilter = searchParams.get('status');
     const searchQuery = searchParams.get('search');
     const startDate = searchParams.get('startDate');
@@ -62,65 +66,41 @@ export async function GET(req: NextRequest) {
         }
         if (endDate) {
             const endOfDay = new Date(endDate);
-            endOfDay.setDate(endOfDay.getDate() + 1);
-            endOfDay.setUTCHours(0, 0, 0, 0);
-            matchStage.appointmentDateTime.$lt = endOfDay;
+            endOfDay.setUTCHours(23, 59, 59, 999);
+            matchStage.appointmentDateTime.$lte = endOfDay;
         }
     }
 
-    if (searchQuery) {
+    if (searchQuery) { // Your search logic is fine, keeping it as is
         const searchStr = searchQuery.trim();
         const finalSearchOrConditions = [];
-
         let customerFindConditions: any = { tenantId };
         const isNumeric = /^\d+$/.test(searchStr);
-        if (isNumeric) {
-            customerFindConditions.phoneSearchIndex = createBlindIndex(searchStr);
-        } else {
-            customerFindConditions.searchableName = { $regex: searchStr, $options: 'i' };
-        }
+        if (isNumeric) { customerFindConditions.phoneSearchIndex = createBlindIndex(searchStr); } else { customerFindConditions.searchableName = { $regex: searchStr, $options: 'i' }; }
         const matchingCustomers = await Customer.find(customerFindConditions).select('_id').lean();
         const customerIds = matchingCustomers.map(c => c._id);
-        if (customerIds.length > 0) {
-            finalSearchOrConditions.push({ customerId: { $in: customerIds } });
-        }
-        
+        if (customerIds.length > 0) { finalSearchOrConditions.push({ customerId: { $in: customerIds } }); }
         const stylistQuery = { name: { $regex: searchStr, $options: 'i' }, tenantId };
         const matchingStylists = await Staff.find(stylistQuery).select('_id').lean();
         const stylistIds = matchingStylists.map(s => s._id);
-        if (stylistIds.length > 0) {
-            finalSearchOrConditions.push({ stylistId: { $in: stylistIds } });
-        }
-
-        const matchingInvoices = await Invoice.find({
-            invoiceNumber: { $regex: `^${searchStr}`, $options: 'i' },
-            tenantId
-        }).select('_id').lean();
+        if (stylistIds.length > 0) { finalSearchOrConditions.push({ stylistId: { $in: stylistIds } }); }
+        const matchingInvoices = await Invoice.find({ invoiceNumber: { $regex: `^${searchStr}`, $options: 'i' }, tenantId }).select('_id').lean();
         const invoiceIds = matchingInvoices.map(inv => inv._id);
-        if (invoiceIds.length > 0) {
-            finalSearchOrConditions.push({ invoiceId: { $in: invoiceIds } });
-        }
-
-        if (finalSearchOrConditions.length > 0) {
-            matchStage.$or = finalSearchOrConditions;
-        } else {
-            matchStage._id = new mongoose.Types.ObjectId(); 
-        }
+        if (invoiceIds.length > 0) { finalSearchOrConditions.push({ invoiceId: { $in: invoiceIds } }); }
+        if (finalSearchOrConditions.length > 0) { matchStage.$or = finalSearchOrConditions; } else { matchStage._id = new mongoose.Types.ObjectId(); }
     }
-    const latestCompletedReport = await DayEndReport.findOne({
-        tenantId: tenantId,
-        isCompleted: true
-    }).sort({ closingDate: -1 }).select('closingDate').lean();
-     const latestClosingDate = latestCompletedReport ? latestCompletedReport.closingDate : null;
+
+    const latestCompletedReport = await DayEndReport.findOne({ tenantId: tenantId, isCompleted: true }).sort({ closingDate: -1 }).select('closingDate').lean();
+    const latestClosingDate = latestCompletedReport ? latestCompletedReport.closingDate : null;
     
     const [appointments, totalAppointmentsResult] = await Promise.all([
       Appointment.find(matchStage)
-        .populate({ path: 'customerId' })
-        .populate({ path: 'stylistId', select: 'name' })
-        .populate({ path: 'serviceIds', select: 'name price duration membershipRate' })
-        .populate({ path: 'productIds', select: 'name price' })
-        .populate({ path: 'billingStaffId', select: 'name' })
-        .populate({  path: 'invoiceId', select: 'invoiceNumber'})
+        .populate('customerId', 'name phoneNumber isMembership')
+        .populate('stylistId', 'name')
+        .populate('serviceIds', 'name price duration') // Keep this for non-paid appointments
+        .populate('productIds', 'name price')       // Keep this for non-paid appointments
+        .populate('billingStaffId', 'name')
+        .populate('invoiceId', 'invoiceNumber')
         .sort({ appointmentDateTime: -1 })
         .skip(skip)
         .limit(limit)
@@ -130,55 +110,74 @@ export async function GET(req: NextRequest) {
     
     const totalPages = Math.ceil(totalAppointmentsResult / limit);
     
-    const formattedAppointments = appointments.map(apt => {
-      let isLocked = false;
+    const processedAppointments = await Promise.all(appointments.map(async (apt) => {
+        let isLocked = false;
         if (latestClosingDate) {
-            // Normalize dates to the start of the day for an accurate comparison
             const appointmentDate = new Date(apt.appointmentDateTime || apt.createdAt);
             appointmentDate.setHours(0, 0, 0, 0);
-
             const closingDate = new Date(latestClosingDate);
             closingDate.setHours(0, 0, 0, 0);
-
-            // If the appointment date is on or before the closing date, it's locked.
             if (appointmentDate <= closingDate) {
                 isLocked = true;
             }
-        }
-        let finalDateTime;
-        if (apt.appointmentDateTime && apt.appointmentDateTime instanceof Date) {
-            finalDateTime = apt.appointmentDateTime;
-        } else if ((apt as any).date && (apt as any).time) {
-            const dateStr = (apt as any).date instanceof Date ? (apt as any).date.toISOString().split('T')[0] : (apt as any).date;
-            finalDateTime = new Date(`${dateStr}T${(apt as any).time}:00.000Z`);
-        } else {
-            finalDateTime = apt.createdAt || new Date();
         }
 
         const customerData = apt.customerId as any;
         let decryptedCustomerName = 'Decryption Error';
         let decryptedPhoneNumber = '';
-
         if (customerData) {
-            try {
-                decryptedCustomerName = customerData.name ? decrypt(customerData.name) : 'Unknown Client';
-            } catch (e) {
-                console.error(`Failed to decrypt name for customer ${customerData._id} on appointment ${apt._id}`);
-            }
-            try {
-                decryptedPhoneNumber = customerData.phoneNumber ? decrypt(customerData.phoneNumber) : '';
-            } catch (e) {
-                console.error(`Failed to decrypt phone for customer ${customerData._id} on appointment ${apt._id}`);
+            try { decryptedCustomerName = customerData.name ? decrypt(customerData.name) : 'Unknown Client'; } catch (e) { console.error(`Failed to decrypt name for customer ${customerData._id}`); }
+            try { decryptedPhoneNumber = customerData.phoneNumber ? decrypt(customerData.phoneNumber) : ''; } catch (e) { console.error(`Failed to decrypt phone for customer ${customerData._id}`); }
+        }
+
+        let billedStylistNames: string[] = [];
+        // --- THIS IS THE NEW LOGIC ---
+        let finalServiceIds: any[] = apt.serviceIds || []; 
+        let finalProductIds: any[] = apt.productIds || [];
+
+        if (apt.status === 'Paid' && apt.invoiceId) {
+            const invoice = await Invoice.findById((apt.invoiceId as any)._id)
+                .populate({
+                    path: 'lineItems.staffId',
+                    select: 'name',
+                    model: 'Staff'
+                })
+                .lean();
+
+            if (invoice && invoice.lineItems) {
+                const stylistNames = new Set<string>();
+                const serviceItemsFromInvoice: any[] = [];
+                const productItemsFromInvoice: any[] = [];
+
+                invoice.lineItems.forEach(item => {
+                    if (item.staffId && (item.staffId as any).name) {
+                        stylistNames.add((item.staffId as any).name);
+                    }
+                    // Reconstruct the service/product list from the invoice
+                    if (item.itemType === 'service') {
+                        serviceItemsFromInvoice.push({ _id: item.itemId, name: item.name, price: item.finalPrice });
+                    }
+                    if (item.itemType === 'product') {
+                        productItemsFromInvoice.push({ _id: item.itemId, name: item.name, price: item.finalPrice });
+                    }
+                });
+
+                billedStylistNames = Array.from(stylistNames);
+                // Overwrite the service/product lists with the ones from the invoice
+                finalServiceIds = serviceItemsFromInvoice;
+                finalProductIds = productItemsFromInvoice;
             }
         }
-        
+
        return {
               ...apt,
               id: apt._id.toString(),
-              appointmentDateTime: finalDateTime.toISOString(),
-              createdAt: (apt.createdAt || finalDateTime).toISOString(),
+              serviceIds: finalServiceIds, // Use the final list
+              productIds: finalProductIds, // Use the final list
+              appointmentDateTime: (apt.appointmentDateTime || apt.createdAt).toISOString(),
+              createdAt: (apt.createdAt || new Date()).toISOString(),
               isLocked: isLocked,
-              redeemedItems: apt.redeemedItems, 
+              billedStylistNames: billedStylistNames,
               customerId: {
                 _id: customerData?._id,
                 name: decryptedCustomerName,
@@ -186,11 +185,11 @@ export async function GET(req: NextRequest) {
                 isMembership: customerData?.isMembership || false 
               }
             };
-    });
+    }));
 
     return NextResponse.json({
       success: true,
-      appointments: formattedAppointments,
+      appointments: processedAppointments,
       pagination: { totalAppointments: totalAppointmentsResult, totalPages, currentPage: page }
     });
 
@@ -199,6 +198,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ success: false, message: "Failed to fetch appointments." }, { status: 500 });
   }
 }
+
 
 // ===================================================================================
 //  POST: Handler (✅ CORRECTED: Inventory logic removed)

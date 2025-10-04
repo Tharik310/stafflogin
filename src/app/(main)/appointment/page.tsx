@@ -50,7 +50,7 @@ interface AppointmentWithCustomer {
   amount?: number;
   estimatedDuration?: number;
   actualDuration?: number;
-  billingStaffId?: any;
+  billingStaffId?: any; // This refers to the cashier/receptionist
   paymentDetails?: Record<string, number>;
   finalAmount?: number;
   membershipDiscount?: number;
@@ -58,12 +58,9 @@ interface AppointmentWithCustomer {
     _id: string;
     invoiceNumber: string;
   } | null;
-  redeemedItems?: {
-    customerPackageId: string;
-    redeemedItemId: string;
-    redeemedItemType: 'service' | 'product';
-  }[];
   isLocked: boolean;
+  // --- NEW FIELD FROM BACKEND ---
+  billedStylistNames?: string[];
 }
 
 interface ConfirmationToastProps {
@@ -119,7 +116,13 @@ const AppointmentCard: FC<{
 }> = ({ appointment, onEdit, onDelete, canUpdate, canDelete, onReprint, onCardClick }) => {
     const customerName = appointment.customerId?.name || 'N/A';
     const customerPhone = appointment.customerId?.phoneNumber || 'N/A';
-    const stylistName = appointment.stylistId?.name || 'N/A';
+    
+    // --- UPDATED LOGIC for Stylist Name ---
+    const finalStylistDisplay = 
+      appointment.billedStylistNames && appointment.billedStylistNames.length > 0
+        ? appointment.billedStylistNames.join(', ')
+        : appointment.stylistId?.name || 'N/A';
+        
     const serviceNames = appointment.serviceIds?.map(s => s.name) || [];
     const productNames = appointment.productIds?.map(p => p.name) || [];
     const allItems = [...serviceNames, ...productNames];
@@ -148,7 +151,7 @@ const AppointmentCard: FC<{
             </div>
             <div className="border-t border-b border-gray-200 py-3 space-y-2 text-sm">
                 <div className="flex justify-between"><span className="text-gray-500">Items:</span> <span className="font-semibold text-right">{allItemsDisplay}</span></div>
-                <div className="flex justify-between"><span className="text-gray-500">Stylist:</span> <span className="font-semibold">{stylistName}</span></div>
+                <div className="flex justify-between"><span className="text-gray-500">Stylist:</span> <span className="font-semibold">{finalStylistDisplay}</span></div>
                 {appointment.finalAmount != null && <div className="flex justify-between"><span className="text-gray-500">Amount:</span> <span className="font-bold text-green-600">₹{appointment.finalAmount.toFixed(2)}</span></div>}
             </div>
             <div className="flex justify-end items-center gap-2">
@@ -157,7 +160,6 @@ const AppointmentCard: FC<{
                         <TrashIcon className="w-5 h-5" />
                     </button>
                 )}
-                {/* --- CORRECTED LOGIC FOR EDIT/CORRECT BUTTON --- */}
                 {isActionable && canUpdate ? (
                     isAppointmentToday ? (
                         isPaid ? (
@@ -462,7 +464,11 @@ export default function AppointmentPage() {
                     {allAppointments.map((appointment) => {
                       const customerName = appointment.customerId?.name || 'N/A';
                       const customerPhone = appointment.customerId?.phoneNumber || 'N/A';
-                      const stylistName = appointment.stylistId?.name || 'N/A';
+                      // --- UPDATED LOGIC for Stylist Name ---
+                      const finalStylistDisplay = 
+                        appointment.billedStylistNames && appointment.billedStylistNames.length > 0
+                          ? appointment.billedStylistNames.join(', ')
+                          : appointment.stylistId?.name || 'N/A';
                       const allItemsDisplay = [...(appointment.serviceIds?.map(s => s.name) || []), ...(appointment.productIds?.map(p => p.name) || [])].join(', ') || 'N/A';
                       const billingStaffName = appointment.billingStaffId?.name || 'N/A';
                       const paymentSummary = appointment.paymentDetails ? Object.entries(appointment.paymentDetails).filter(([_, amount]) => amount > 0).map(([method, amount]) => `${method}: ₹${amount}`).join('<br />') || 'No payment' : '';
@@ -492,7 +498,7 @@ export default function AppointmentPage() {
                             )}
                           </td>
                           <td className="px-6 py-4">{allItemsDisplay}</td>
-                          <td className="px-6 py-4 whitespace-nowrap">{stylistName}</td>
+                          <td className="px-6 py-4 whitespace-nowrap">{finalStylistDisplay}</td>
                           <td className="px-6 py-4 whitespace-nowrap"><div>{formatDateIST(appointment.createdAt)}</div><div className="text-xs text-gray-500">{formatTimeIST(appointment.createdAt)}</div></td>
                           <td className="px-6 py-4"><span className={`px-2 py-1 text-xs font-semibold rounded-full ${appointment.appointmentType === 'Online' ? 'bg-blue-100 text-blue-800' : 'bg-orange-100 text-orange-800'}`}>{appointment.appointmentType}</span></td>
                           <td className="px-2 py-4 text-center"><span className={`px-2 py-1 text-xs font-semibold rounded-full whitespace-nowrap ${getStatusColor(appointment.status)}`}>{appointment.status}</span></td>
@@ -505,7 +511,6 @@ export default function AppointmentPage() {
                                   <TrashIcon className="w-5 h-5" />
                                 </button>
                               )}
-                              {/* --- CORRECTED LOGIC FOR EDIT/CORRECT BUTTON --- */}
                               {isActionable && canUpdateAppointments ? (
                                 isAppointmentToday ? (
                                   isPaid ? (
