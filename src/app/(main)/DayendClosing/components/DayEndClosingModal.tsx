@@ -26,7 +26,6 @@ interface DailySummaryData {
 
 type DenominationCounts = { [key: string]: number; };
 
-// 1. UPDATE MODALPROPS TO ACCEPT tenantFetch
 interface DayEndClosingModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -79,7 +78,6 @@ const DayEndClosingModal: React.FC<DayEndClosingModalProps> = ({ isOpen, onClose
       setActualUpiTotal('');
       setActualOtherTotal('');
       
-      // 2. USE tenantFetch FOR DATA FETCHING
       tenantFetch(`/api/reports/daily-summary?date=${closingDate}`)
         .then(res => res.json())
         .then(data => {
@@ -131,7 +129,6 @@ const DayEndClosingModal: React.FC<DayEndClosingModalProps> = ({ isOpen, onClose
             cashDenominations: denominationCounts, notes,
         };
         
-        // 3. USE tenantFetch FOR FORM SUBMISSION
         const response = await tenantFetch('/api/reports/day-end-closing', { method: 'POST', body: JSON.stringify(payload) });
         const result = await response.json();
         
@@ -182,7 +179,8 @@ const DayEndClosingModal: React.FC<DayEndClosingModalProps> = ({ isOpen, onClose
                       <label className="block text-sm font-medium text-gray-700">Opening Balance (Cash Float)</label>
                       <div className="relative mt-1">
                           <span className="absolute inset-y-0 left-0 flex items-center pl-3 text-gray-500">₹</span>
-                          <input type="number" value={openingBalance} onChange={(e) => { setOpeningBalance(parseFloat(e.target.value) || 0); setIsOpeningBalanceOverridden(true); }} className="w-full pl-7 pr-3 py-1.5 border-gray-300 rounded-md" />
+                          {/* MODIFIED: Added 'border' class */}
+                          <input type="number" value={openingBalance} onChange={(e) => { setOpeningBalance(parseFloat(e.target.value) || 0); setIsOpeningBalanceOverridden(true); }} className="w-full pl-7 pr-3 py-1.5 border border-gray-300 rounded-md" />
                       </div>
                       {!isOpeningBalanceOverridden && <p className="text-xs text-gray-500 mt-1">Auto-filled from yesterday's closing. Override if needed.</p>}
                   </div>
@@ -206,7 +204,11 @@ const DayEndClosingModal: React.FC<DayEndClosingModalProps> = ({ isOpen, onClose
                   <h4 className="font-semibold text-lg mb-3">Physical Cash Count</h4>
                   <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-4">
                       {denominations.map(d => (
-                          <div key={d.value}><label className="block text-sm font-medium text-gray-700">{d.label}</label><input type="number" min="0" placeholder='Count' className="mt-1 w-full px-2 py-1.5 border-gray-300 rounded-md" onChange={(e) => handleDenominationChange(d.value, e.target.value)} /></div>
+                          <div key={d.value}>
+                            <label className="block text-sm font-medium text-gray-700">{d.label}</label>
+                            {/* MODIFIED: Added 'border' class */}
+                            <input type="number" min="0" placeholder='Count' className="mt-1 w-full px-2 py-1.5 border border-gray-300 rounded-md" onChange={(e) => handleDenominationChange(d.value, e.target.value)} />
+                          </div>
                       ))}
                   </div>
                   <div className="bg-gray-50 p-3 rounded-md space-y-2 text-sm">
@@ -224,7 +226,8 @@ const DayEndClosingModal: React.FC<DayEndClosingModalProps> = ({ isOpen, onClose
                 <div className="p-4 border rounded-lg">
                     <h4 className="font-semibold text-lg mb-2">Card Payments</h4>
                     <label className="block text-sm font-medium text-gray-700">Actual Card Total</label>
-                    <input type="number" value={actualCardTotal} onChange={e => setActualCardTotal(e.target.value)} className="mt-1 w-full px-2 py-1.5 border-gray-300 rounded-md"/>
+                    {/* MODIFIED: Added 'border' class */}
+                    <input type="number" value={actualCardTotal} onChange={e => setActualCardTotal(e.target.value)} className="mt-1 w-full px-2 py-1.5 border border-gray-300 rounded-md"/>
                     <div className="bg-gray-50 p-3 mt-3 rounded-md space-y-2 text-sm">
                         <div className="flex justify-between"><span>Expected:</span> <span className="font-semibold">₹{summaryData.expectedTotals.card.toFixed(2)}</span></div>
                         <div className="flex justify-between border-t pt-2 mt-2"><span className="font-medium">Discrepancy:</span> <span className="font-bold">{renderDiscrepancy(cardDiscrepancy)}</span></div>
@@ -233,7 +236,8 @@ const DayEndClosingModal: React.FC<DayEndClosingModalProps> = ({ isOpen, onClose
                 <div className="p-4 border rounded-lg">
                     <h4 className="font-semibold text-lg mb-2">UPI Payments</h4>
                     <label className="block text-sm font-medium text-gray-700">Actual UPI Total</label>
-                    <input type="number" value={actualUpiTotal} onChange={e => setActualUpiTotal(e.target.value)} className="mt-1 w-full px-2 py-1.5 border-gray-300 rounded-md"/>
+                    {/* MODIFIED: Added 'border' class */}
+                    <input type="number" value={actualUpiTotal} onChange={e => setActualUpiTotal(e.target.value)} className="mt-1 w-full px-2 py-1.5 border border-gray-300 rounded-md"/>
                     <div className="bg-gray-50 p-3 mt-3 rounded-md space-y-2 text-sm">
                         <div className="flex justify-between"><span>Expected:</span> <span className="font-semibold">₹{summaryData.expectedTotals.upi.toFixed(2)}</span></div>
                         <div className="flex justify-between border-t pt-2 mt-2"><span className="font-medium">Discrepancy:</span> <span className="font-bold">{renderDiscrepancy(upiDiscrepancy)}</span></div>
@@ -242,7 +246,8 @@ const DayEndClosingModal: React.FC<DayEndClosingModalProps> = ({ isOpen, onClose
                 <div className="p-4 border rounded-lg">
                     <h4 className="font-semibold text-lg mb-2">Other Payments</h4>
                     <label className="block text-sm font-medium text-gray-700">Actual "Other" Total</label>
-                    <input type="number" value={actualOtherTotal} onChange={e => setActualOtherTotal(e.target.value)} className="mt-1 w-full px-2 py-1.5 border-gray-300 rounded-md"/>
+                    {/* MODIFIED: Added 'border' class */}
+                    <input type="number" value={actualOtherTotal} onChange={e => setActualOtherTotal(e.target.value)} className="mt-1 w-full px-2 py-1.5 border border-gray-300 rounded-md"/>
                     <div className="bg-gray-50 p-3 mt-3 rounded-md space-y-2 text-sm">
                         <div className="flex justify-between"><span>Expected:</span> <span className="font-semibold">₹{(summaryData.expectedTotals.other || 0).toFixed(2)}</span></div>
                         <div className="flex justify-between border-t pt-2 mt-2"><span className="font-medium">Discrepancy:</span> <span className="font-bold">{renderDiscrepancy(otherDiscrepancy)}</span></div>
@@ -252,7 +257,8 @@ const DayEndClosingModal: React.FC<DayEndClosingModalProps> = ({ isOpen, onClose
               
                <div>
                   <label className="block text-sm font-medium text-gray-700">Notes (for any discrepancies)</label>
-                  <textarea value={notes} onChange={e => setNotes(e.target.value)} rows={2} className="mt-1 w-full px-2 py-1.5 border-gray-300 rounded-md"></textarea>
+                  {/* MODIFIED: Added 'border' class */}
+                  <textarea value={notes} onChange={e => setNotes(e.target.value)} rows={2} className="mt-1 w-full px-2 py-1.5 border border-gray-300 rounded-md"></textarea>
               </div>
               <div className="flex justify-end space-x-3 pt-3">
                 <button type="button" onClick={onClose} className="px-4 py-2 text-sm bg-gray-100 border rounded-md hover:bg-gray-200" disabled={isSubmitting}>Cancel</button>
