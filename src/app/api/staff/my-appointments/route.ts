@@ -9,8 +9,6 @@ import { decrypt } from '@/lib/crypto';
 
 // Import required models
 import Appointment from '@/models/Appointment';
-import Customer from '@/models/customermodel';
-import ServiceItem from '@/models/ServiceItem';
 import mongoose from 'mongoose';
 
 export async function GET(request: NextRequest) {
@@ -23,8 +21,8 @@ export async function GET(request: NextRequest) {
     if (tenantIdOrResponse instanceof NextResponse) {
         return tenantIdOrResponse;
     }
-    const tenantId = tenantIdOrResponse;
-    const staffObjectId = session.user.id;
+    const tenantId = new mongoose.Types.ObjectId(tenantIdOrResponse);
+    const staffObjectId = new mongoose.Types.ObjectId(session.user.id);
 
     try {
         await dbConnect();
@@ -34,44 +32,92 @@ export async function GET(request: NextRequest) {
         const startDate = searchParams.get('startDate');
         const endDate = searchParams.get('endDate');
 
-        // Build the query object
-        const matchQuery: any = {
-            stylistId: new mongoose.Types.ObjectId(staffObjectId),
-            tenantId: new mongoose.Types.ObjectId(tenantId),
+        // Build the initial matching stage for the aggregation pipeline
+        const matchStage: any = {
+            tenantId: tenantId,
         };
 
-        // Add status filtering
         if (status && status !== 'all') {
-            matchQuery.status = status;
+            matchStage.status = status;
         }
 
-        // Add date range filtering
         if (startDate || endDate) {
-            matchQuery.appointmentDateTime = {};
+            matchStage.appointmentDateTime = {};
             if (startDate) {
                 const startOfDay = new Date(startDate);
                 startOfDay.setUTCHours(0, 0, 0, 0);
-                matchQuery.appointmentDateTime.$gte = startOfDay;
+                matchStage.appointmentDateTime.$gte = startOfDay;
             }
             if (endDate) {
                 const endOfDay = new Date(endDate);
                 endOfDay.setUTCHours(23, 59, 59, 999);
-                matchQuery.appointmentDateTime.$lte = endOfDay;
+                matchStage.appointmentDateTime.$lte = endOfDay;
             }
         }
+        
+        // ========================================================================
+        // START OF FINAL CORRECTION
+        // This logic now correctly determines the single source of truth for ownership.
+        // ========================================================================
+        const appointments = await Appointment.aggregate([
+            // Stage 1: Initial filtering based on tenant, date, and status
+            { $match: matchStage },
 
-        const appointments = await Appointment.find(matchQuery)
-            .populate({ path: 'customerId', select: 'name' })
-            .populate({ path: 'serviceIds', select: 'name duration' })
-            .sort({ appointmentDateTime: -1 }) // Show most recent first
-            .lean();
+            // Stage 2: Join with the Invoices collection
+            {
+                $lookup: {
+                    from: 'invoices',
+                    localField: 'invoiceId',
+                    foreignField: '_id',
+                    as: 'invoiceDetails'
+                }
+            },
+            { $unwind: { path: '$invoiceDetails', preserveNullAndEmptyArrays: true } },
 
-        // Decrypt customer names and format the response
-        const formattedAppointments = appointments.map((apt: any) => { // <-- FIX: Added ': any' here
+            // Stage 3: Conditionally determine the "authoritative" staff.
+            // If an invoice exists with staff, that's the authority. Otherwise, use the original stylistId.
+            {
+                $addFields: {
+                    authoritativeStaff: {
+                        $cond: {
+                            if: { 
+                                $and: [
+                                    { $ne: ["$invoiceDetails", null] }, 
+                                    { $gt: [{ $size: { $ifNull: ["$invoiceDetails.lineItems.staffId", []] } }, 0] }
+                                ]
+                            },
+                            then: "$invoiceDetails.lineItems.staffId",
+                            else: ["$stylistId"] // Wrap in an array to keep the data type consistent
+                        }
+                    }
+                }
+            },
+
+            // Stage 4: The crucial final filter. Match only if the logged-in staff is in the authoritative list.
+            {
+                $match: {
+                    authoritativeStaff: staffObjectId
+                }
+            },
+
+            // Stage 5: Populate other necessary details for the response
+            { $lookup: { from: 'customers', localField: 'customerId', foreignField: '_id', as: 'customer' } },
+            { $lookup: { from: 'serviceitems', localField: 'serviceIds', foreignField: '_id', as: 'services' } },
+            { $unwind: { path: '$customer', preserveNullAndEmptyArrays: true } },
+
+            // Stage 6: Sort the final results
+            { $sort: { appointmentDateTime: -1 } }
+        ]);
+        // ========================================================================
+        // END OF FINAL CORRECTION
+        // ========================================================================
+
+        // Decrypt customer names and format the response (no changes needed here)
+        const formattedAppointments = appointments.map((apt: any) => {
             let decryptedCustomerName = 'Decryption Error';
-            if (apt.customerId?.name) {
+            if (apt.customer?.name) {
                 try {
-                    decryptedCustomerName = decrypt(apt.customerId.name);
+                    decryptedCustomerName = decrypt(apt.customer.name);
                 } catch (e) {
                     console.error(`Failed to decrypt customer name for appointment ${apt._id}`);
                 }
@@ -80,8 +126,8 @@ export async function GET(request: NextRequest) {
                 _id: apt._id.toString(),
                 status: apt.status,
                 customerName: decryptedCustomerName,
-                services: apt.serviceIds.map((s: any) => s.name).join(', '),
-                totalDuration: apt.serviceIds.reduce((sum: number, s: any) => sum + s.duration, 0),
+                services: apt.services.map((s: any) => s.name).join(', '),
+                totalDuration: apt.services.reduce((sum: number, s: any) => sum + (s.duration || 0), 0),
                 date: new Date(apt.appointmentDateTime).toLocaleDateString('en-GB', {
                     day: '2-digit',
                     month: 'short',
@@ -92,9 +138,7 @@ export async function GET(request: NextRequest) {
                     minute: '2-digit',
                     hour12: true
                 }),
-                // START OF CHANGE
-                finalAmount: apt.finalAmount, // Add the final amount to the response
-                // END OF CHANGE
+                finalAmount: apt.finalAmount,
             };
         });
 

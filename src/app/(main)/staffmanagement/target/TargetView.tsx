@@ -108,10 +108,11 @@ export default function TargetView({ initialData }: TargetViewProps) {
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [isLoading, setIsLoading] = useState(false);
 
-    // This initialization is correct, the problem was in formatting the output.
+    // --- MODIFIED ---
+    // Default the date range to today. The user can still change it.
     const [dateRange, setDateRange] = useState({
-        start: new Date(new Date().getFullYear(), new Date().getMonth(), 1),
-        end: new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0),
+        start: new Date(),
+        end: new Date(),
     });
 
     useEffect(() => { setData(initialData); }, [initialData]);
@@ -135,7 +136,6 @@ export default function TargetView({ initialData }: TargetViewProps) {
 
     const handleFilterData = async () => {
         setIsLoading(true);
-        // --- MODIFIED --- Use the new helper to prevent timezone issues
         const startDate = formatDateForInput(dateRange.start);
         const endDate = formatDateForInput(dateRange.end);
 
@@ -191,7 +191,7 @@ export default function TargetView({ initialData }: TargetViewProps) {
 
     const { target = {}, achieved = {}, headingTo = {} } = data.summary || {};
 
-    // --- Unchanged JSX from here downwards, except for the date input values ---
+    // --- Unchanged JSX from here downwards ---
 
     const mainMetrics = [
         { title: 'Net Sales', achieved: achieved.netSales, target: target.netSales, isCurrency: true, icon: <TrendingUp className="text-green-500" size={24} /> },
@@ -288,7 +288,6 @@ export default function TargetView({ initialData }: TargetViewProps) {
                     <input 
                         type="date" 
                         name="start" 
-                        // --- MODIFIED --- Use the helper function to prevent timezone issues
                         value={formatDateForInput(dateRange.start)} 
                         onChange={handleDateChange} 
                         className="bg-white p-2 border border-gray-300 rounded-lg text-sm h-10"
@@ -296,7 +295,6 @@ export default function TargetView({ initialData }: TargetViewProps) {
                     <input 
                         type="date" 
                         name="end" 
-                        // --- MODIFIED --- Use the helper function to prevent timezone issues
                         value={formatDateForInput(dateRange.end)} 
                         onChange={handleDateChange} 
                         className="bg-white p-2 border border-gray-300 rounded-lg text-sm h-10"

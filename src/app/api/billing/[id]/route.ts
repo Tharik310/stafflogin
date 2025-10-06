@@ -8,7 +8,6 @@ import Setting from '@/models/Setting';
 import LoyaltyTransaction from '@/models/loyaltyTransaction';
 import Product, { IProduct } from '@/models/Product';
 import { getTenantIdOrBail } from '@/lib/tenant';
-// FIX 1: Corrected the import for a likely default export.
 import {FinalizeBillingPayload} from '@/app/(main)/appointment/billingmodal';
 import { recalculateAndSaveDailySale } from '../route';
 import { GiftCard } from '@/models/GiftCard';
@@ -20,9 +19,8 @@ import { GiftCardTemplate } from '@/models/GiftCardTemplate';
 import Staff from '@/models/staff';
 import { decrypt } from '@/lib/crypto';
 
-// --- TYPE DEFINITIONS for better type safety ---
+// --- TYPE DEFINITIONS (UNCHANGED) ---
 
-// Represents a single item in the billing payload
 interface BillingLineItem {
   itemType: 'service' | 'product' | 'package' | 'gift_card';
   itemId: string;
@@ -32,7 +30,6 @@ interface BillingLineItem {
   finalPrice: number;
 }
 
-// Represents the shape of the invoice after populating related documents
 interface PopulatedInvoice extends Omit<IInvoice, 'customerId' | 'billingStaffId'> {
   customerId: { name: string; phoneNumber: string; isMembership: boolean };
   billingStaffId: { name: string; email: string };
@@ -78,7 +75,6 @@ export async function GET(
   }
   try {
     await dbConnect();
-    // FIX 2: Cast the result to the PopulatedInvoice interface to inform TypeScript of the populated fields.
     const invoice = await Invoice.findOne({ _id: id, tenantId })
       .populate({ path: 'customerId', select: 'name phoneNumber isMembership' })
       .populate({ path: 'billingStaffId', select: 'name email' })
@@ -96,7 +92,7 @@ export async function GET(
       ...invoice,
       customer: { 
         ...invoice.customerId, 
-        name: decryptedCustomerName // Use the decrypted name here
+        name: decryptedCustomerName
       },
       billingStaff: invoice.billingStaffId
     };
@@ -133,12 +129,19 @@ export async function PUT(
         throw new Error("Original invoice not found for correction.");
     }
     
+    // FIX 1 of 3: CAPTURE the original staff IDs BEFORE the invoice object is modified.
+    const originalStaffIds = originalInvoice.lineItems
+        .map((item: any) => item.staffId?.toString())
+        .filter(Boolean) as string[];
+
     const { newlyIssuedGiftCards } = await handleGiftCardCorrection(originalInvoice, body, tenantId, dbSession);
     const { newlySoldPackages } = await handlePackageCorrection(originalInvoice, body, tenantId, dbSession);
     await handleInventoryCorrection(originalInvoice, body, tenantId, dbSession);
     const updatedInvoiceDoc = await updateInvoiceDocument(originalInvoice, body, invoiceId, tenantId, dbSession);
     await handleLoyaltyPointsAdjustment(originalInvoice, grandTotal, customerId, updatedInvoiceDoc.invoiceNumber, dbSession);
-    await updateRelatedDocuments(updatedInvoiceDoc, originalInvoice, items, tenantId, dbSession);
+    
+    // FIX 2 of 3: Pass the correctly captured staff IDs to the update function.
+    await updateRelatedDocuments(updatedInvoiceDoc, originalStaffIds, items, tenantId, dbSession);
     
     await dbSession.commitTransaction();
 
@@ -179,7 +182,7 @@ export async function PUT(
   }
 }
 
-// --- REFACTORED HELPER FUNCTIONS WITH EXPLICIT TYPES ---
+// --- REFACTORED HELPER FUNCTIONS (UNCHANGED) ---
 
 async function handleGiftCardCorrection(originalInvoice: IInvoice, body: CorrectBillPayload, tenantId: string, session: ClientSession) {
     if (originalInvoice.giftCardPayment?.cardId) {
@@ -212,7 +215,6 @@ async function handleGiftCardCorrection(originalInvoice: IInvoice, body: Correct
     }
 
     const newlyIssuedGiftCards: any[] = [];
-    // FIX 3: Added explicit type for 'item' parameter.
     for (const item of items.filter((i: BillingLineItem) => i.itemType === 'gift_card')) {
         const template = await GiftCardTemplate.findById(item.itemId).session(session).lean();
         if (!template || !template.isActive) throw new Error(`Gift Card type "${item.name}" is not for sale.`);
@@ -276,7 +278,6 @@ async function handlePackageCorrection(originalInvoice: IInvoice, body: CorrectB
             }
             await customerPackage.save({ session });
         }
-        // FIX 4: Added explicit type for 'r' parameter. Assuming 'packageRedemptions' is an array of objects.
         await CustomerPackageLog.create(
             packageRedemptions.map((r: any) => ({ ...r, tenantId, customerId, invoiceId: originalInvoice._id })),
             { session }
@@ -284,7 +285,6 @@ async function handlePackageCorrection(originalInvoice: IInvoice, body: CorrectB
     }
     
     const newlySoldPackages: any[] = [];
-    // FIX 5: Added explicit type for 'item' parameter.
     for (const item of items.filter((i: BillingLineItem) => i.itemType === 'package')) {
         const template = await PackageTemplate.findById(item.itemId).session(session).lean();
         if (!template || !template.isActive) throw new Error(`Package "${item.name}" is not for sale.`);
@@ -374,7 +374,6 @@ async function updateInvoiceDocument(originalInvoice: IInvoice, body: CorrectBil
       finalManualDiscountApplied, giftCardRedemption
     } = body;
     
-    // FIX 6: Added explicit type for 'item' parameter.
     originalInvoice.lineItems = items.map((item: BillingLineItem) => ({ ...item, tenantId }));
     originalInvoice.grandTotal = grandTotal;
     originalInvoice.membershipDiscount = membershipDiscount;
@@ -420,11 +419,17 @@ async function handleLoyaltyPointsAdjustment(originalInvoice: IInvoice, newGrand
     }
 }
 
-async function updateRelatedDocuments(updatedInvoice: IInvoice, originalInvoice: IInvoice, newItems: BillingLineItem[], tenantId: string, dbSession: ClientSession) {
+// FIX 3 of 3: Change the function signature to accept the array of original staff IDs
+async function updateRelatedDocuments(
+    updatedInvoice: IInvoice, 
+    originalStaffIds: string[], 
+    newItems: BillingLineItem[], 
+    tenantId: string, 
+    dbSession: ClientSession
+) {
     const { appointmentId } = updatedInvoice;
     if (!appointmentId) return;
 
-    // FIX 7: Added explicit types for 'item' and 'serviceItem' parameters.
     const newServiceIds = newItems
       .filter((item: BillingLineItem) => item.itemType === 'service')
       .map((serviceItem: BillingLineItem) => serviceItem.itemId);
@@ -436,12 +441,13 @@ async function updateRelatedDocuments(updatedInvoice: IInvoice, originalInvoice:
     };
     await Appointment.updateOne({ _id: appointmentId, tenantId }, appointmentUpdatePayload, { session: dbSession });
     
-    // FIX 8: Cast the query result to IAppointment to inform TS of its shape.
     const appointmentForDate = await Appointment.findById(appointmentId).session(dbSession).lean() as IAppointment | null;
     if(appointmentForDate) {
-        const oldStaffIds = originalInvoice.lineItems.map((item: any) => item.staffId?.toString()).filter(Boolean) as string[];
+        // Use the 'originalStaffIds' variable we passed in.
         const newStaffIds = newItems.map((item: BillingLineItem) => item.staffId?.toString()).filter(Boolean) as string[];
-        const allStaffInvolved = [...new Set([...oldStaffIds, ...newStaffIds])];
+        
+        // Combine the correctly captured old IDs with the new ones.
+        const allStaffInvolved = [...new Set([...originalStaffIds, ...newStaffIds])];
         
         await recalculateAndSaveDailySale({
             tenantId,

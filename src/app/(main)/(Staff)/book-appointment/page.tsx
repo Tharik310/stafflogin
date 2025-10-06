@@ -7,7 +7,6 @@ import { XMarkIcon } from '@heroicons/react/24/solid';
 import { useDebounce } from '@/hooks/useDebounce';
 
 // --- INTERFACES & TYPES ---
-// ✅ CORRECTED: Added membershipRate to ServiceFromAPI interface
 interface ServiceFromAPI { _id: string; name: string; price: number; duration: number; membershipRate?: number; }
 interface StylistFromAPI { _id: string; name: string; }
 interface ServiceAssignment {
@@ -51,19 +50,20 @@ export default function StaffBookAppointmentPage() {
   const [allServices, setAllServices] = useState<ServiceFromAPI[]>([]);
   const [filteredServices, setFilteredServices] = useState<ServiceFromAPI[]>([]);
   
-  const [serviceSearch, setServiceSearch] = useState('');
-  const debouncedServiceSearch = useDebounce(serviceSearch, 300);
+  // ✅ MODIFIED: Replaced single search with dual search states
+  const [itemSearch, setItemSearch] = useState('');
+  const [membershipPriceSearch, setMembershipPriceSearch] = useState('');
+  const debouncedItemSearch = useDebounce(itemSearch, 300);
+  const debouncedMembershipPriceSearch = useDebounce(membershipPriceSearch, 300);
 
   const [customerLookupStatus, setCustomerLookupStatus] = useState<'idle' | 'searching' | 'found' | 'not_found'>('idle');
   const [isCustomerSelected, setIsCustomerSelected] = useState(false);
-  // ✅ NEW: State to track if the current customer is a member
   const [isCustomerMember, setIsCustomerMember] = useState(false);
   
   const { data: session } = useSession();
   const phoneInputRef = useRef<HTMLInputElement>(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
 
-  // ✅ CORRECTED: Advanced calculation for total amount and savings
   const { totalAmount, membershipSavings } = useMemo(() => {
     let total = 0;
     let savings = 0;
@@ -97,6 +97,7 @@ export default function StaffBookAppointmentPage() {
         const result = await res.json();
         if (result.success) {
           setAllServices(result.data.services);
+          setFilteredServices(result.data.services); // Initially show all services
         } else {
           toast.error(result.message || 'Failed to load booking data.');
         }
@@ -110,23 +111,42 @@ export default function StaffBookAppointmentPage() {
     }
   }, [tenantAwareFetch, session]);
 
+  // ✅ MODIFIED: Updated filtering logic to handle both search inputs
   useEffect(() => {
-    const query = debouncedServiceSearch.trim().toLowerCase();
     if (!allServices || allServices.length === 0) return;
-    if (!query) {
-      setFilteredServices(allServices);
+
+    const nameQuery = debouncedItemSearch.trim().toLowerCase();
+    const priceQuery = debouncedMembershipPriceSearch.trim().toLowerCase();
+    
+    let filtered: ServiceFromAPI[] = [];
+
+    if (nameQuery) {
+        filtered = allServices.filter(service =>
+            service.name.toLowerCase().includes(nameQuery) ||
+            String(service.price).includes(nameQuery)
+        );
+    } else if (priceQuery) {
+        filtered = allServices.filter(service =>
+            service.membershipRate != null && String(service.membershipRate).includes(priceQuery)
+        );
     } else {
-      const filtered = allServices.filter(service =>
-        service.name.toLowerCase().includes(query)
-      );
-      setFilteredServices(filtered);
+        // When no search is active, you might want to show all, or none.
+        // Showing all is generally more user-friendly.
+        filtered = allServices; 
     }
-  }, [debouncedServiceSearch, allServices]);
+    
+    // Do not show the dropdown if both inputs are empty
+    if (!nameQuery && !priceQuery) {
+        setFilteredServices([]);
+    } else {
+        setFilteredServices(filtered);
+    }
+  }, [debouncedItemSearch, debouncedMembershipPriceSearch, allServices]);
 
   const handleClearCustomer = () => {
     setIsCustomerSelected(false);
     setCustomerLookupStatus('idle');
-    setIsCustomerMember(false); // ✅ Reset membership status
+    setIsCustomerMember(false); 
     setFormData(prev => ({
         ...prev,
         customerId: '', phoneNumber: '', customerName: '', email: '', gender: '', dob: '',
@@ -137,7 +157,7 @@ export default function StaffBookAppointmentPage() {
   const handleFindCustomer = useCallback(async (phone: string) => {
     if (phone.length !== 10) return;
     setCustomerLookupStatus('searching');
-    setIsCustomerMember(false); // Reset while searching
+    setIsCustomerMember(false);
     try {
       const res = await tenantAwareFetch(`/api/staff/find-customer?phone=${encodeURIComponent(phone.trim())}`);
       const data = await res.json();
@@ -152,13 +172,13 @@ export default function StaffBookAppointmentPage() {
             gender: cust.gender || 'other',
             dob: cust.dob || '',
         }));
-        setIsCustomerMember(cust.isMember); // ✅ Set membership status from API
+        setIsCustomerMember(cust.isMember); 
         setCustomerLookupStatus('found');
         setIsCustomerSelected(true);
       } else {
         setCustomerLookupStatus('not_found');
         setIsCustomerSelected(false);
-        setIsCustomerMember(false); // ✅ Ensure it's false for new customers
+        setIsCustomerMember(false); 
         setFormData(prev => ({ ...prev, customerId: '', dob: '' }));
         toast.info('New customer. Please fill in their details.');
         nameInputRef.current?.focus();
@@ -205,7 +225,9 @@ export default function StaffBookAppointmentPage() {
         serviceDetails: service,
       };
       setServiceAssignments(prev => [...prev, newAssignment]);
-      setServiceSearch('');
+      // Clear both search fields
+      setItemSearch('');
+      setMembershipPriceSearch('');
     }
   };
 
@@ -256,7 +278,7 @@ export default function StaffBookAppointmentPage() {
         setServiceAssignments([]);
         setIsCustomerSelected(false);
         setCustomerLookupStatus('idle');
-        setIsCustomerMember(false); // Reset on successful booking
+        setIsCustomerMember(false);
 
     } catch (error: any) {
         setFormError(error.message || 'An unexpected error occurred.');
@@ -333,26 +355,54 @@ export default function StaffBookAppointmentPage() {
                       <label htmlFor="time" className="block text-sm font-medium mb-1.5">Time <span className="text-red-500">*</span></label>
                       <input id="time" type="time" name="time" value={formData.time} onChange={handleChange} required className={inputBaseClasses} />
                   </div>
-                  <div className="md:col-span-2">
-                      <label className="block text-sm font-medium mb-1.5">Add Services <span className="text-red-500">*</span></label>
-                      <div className="relative">
-                          <input type="text" value={serviceSearch} onChange={(e) => setServiceSearch(e.target.value)} placeholder="Search for a service..." className={inputBaseClasses} />
-                          {serviceSearch && (
-                              <ul className="absolute z-20 w-full bg-white border rounded-md mt-1 max-h-48 overflow-y-auto shadow-lg">
-                                  {filteredServices.length > 0 ? (
-                                      filteredServices.map((service) => (
-                                          <li key={service._id} onClick={() => handleAddService(service)} className="px-4 py-2 text-sm hover:bg-gray-100 cursor-pointer flex justify-between">
-                                              <span>{service.name}</span>
-                                              <span className="font-semibold">₹{service.price}</span>
-                                          </li>
-                                      ))
-                                  ) : (
-                                      <li className="px-4 py-2 text-sm text-gray-500">No services found.</li>
-                                  )}
-                              </ul>
-                          )}
-                      </div>
+
+                  {/* ✅ MODIFIED: Replaced single search bar with dual search bars */}
+                  <div className="md:col-span-2 mt-2 relative">
+                    <div className="grid md:grid-cols-2 gap-4">
+                        <div>
+                            <label className="block text-sm font-medium mb-1.5">Search by Name/Price <span className="text-red-500">*</span></label>
+                            <input type="text" value={itemSearch} onChange={(e) => { setItemSearch(e.target.value); setMembershipPriceSearch(''); }} placeholder="e.g., Haircut or 200" className={inputBaseClasses} />
+                        </div>
+                        <div>
+                            <label className="block text-sm font-medium mb-1.5">Search by Membership Price</label>
+                            <input type="text" value={membershipPriceSearch} onChange={(e) => { setMembershipPriceSearch(e.target.value); setItemSearch(''); }} placeholder="e.g., 150" className={inputBaseClasses} />
+                        </div>
+                    </div>
+
+                    {/* ✅ MODIFIED: Updated search result display logic */}
+                    {(itemSearch || membershipPriceSearch) && (
+                        <ul className="absolute z-20 w-full bg-white border rounded-md mt-1 max-h-48 overflow-y-auto shadow-lg">
+                            {filteredServices.length > 0 ? (
+                                filteredServices.map((service) => {
+                                    const isMembershipSearchActive = membershipPriceSearch.trim() !== '' && service.membershipRate != null;
+                                    return (
+                                        <li key={service._id} onClick={() => handleAddService(service)} className="px-4 py-2 text-sm hover:bg-gray-100 cursor-pointer flex justify-between items-center">
+                                            <span>{service.name}</span>
+                                            <div className="text-right">
+                                                {isMembershipSearchActive ? (
+                                                    <>
+                                                        <span className="font-semibold text-green-600">₹{service.membershipRate}</span>
+                                                        <del className="ml-2 text-xs text-gray-400">₹{service.price}</del>
+                                                    </>
+                                                ) : (
+                                                    <>
+                                                        <span className="font-semibold">₹{service.price}</span>
+                                                        {service.membershipRate != null && service.membershipRate < service.price && (
+                                                            <span className="ml-2 text-xs text-green-500">(Member: ₹{service.membershipRate})</span>
+                                                        )}
+                                                    </>
+                                                )}
+                                            </div>
+                                        </li>
+                                    );
+                                })
+                            ) : (
+                                <li className="px-4 py-2 text-sm text-gray-500">No services found.</li>
+                            )}
+                        </ul>
+                    )}
                   </div>
+                  
                   <div className="md:col-span-2 mt-2 space-y-3">
                       {serviceAssignments.map((assignment, index) => (
                           <div key={assignment._tempId} className="bg-gray-50 p-4 rounded-lg border border-gray-200">
@@ -370,7 +420,6 @@ export default function StaffBookAppointmentPage() {
                       ))}
                   </div>
 
-                  {/* ✅ CORRECTED: TOTAL AMOUNT DISPLAY WITH SAVINGS */}
                   {serviceAssignments.length > 0 && (
                     <div className="md:col-span-2 mt-4 p-4 bg-gray-100 rounded-lg border border-gray-200">
                       <div className="flex justify-between items-center">
