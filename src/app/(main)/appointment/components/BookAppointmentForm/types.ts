@@ -30,6 +30,7 @@ export interface BaseAppointmentItem {
   price: number;
   membershipRate?: number;
   isRedeemed?: boolean;
+  
 }
 
 export interface ServiceAppointmentItem extends BaseAppointmentItem {

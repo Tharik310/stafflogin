@@ -1,11 +1,17 @@
+// In src/models/invoice.ts
+// Replace the entire content of your file with this version.
+
 import mongoose, { Schema, model, models, Document } from 'mongoose';
 import Counter from './Counter';
+import  CustomerPackage  from './CustomerPackage';
+import { GiftCard } from './GiftCard';
+import CustomerPackageLog  from './CustomerPackageLog';
+import { GiftCardLog } from './GiftCardLog';            // <-- IMPORT for middleware
 
-// --- INTERFACES (No changes needed, but included for completeness) ---
+// --- INTERFACES ---
 interface ILineItem {
   tenantId: mongoose.Schema.Types.ObjectId;
   itemType: 'service' | 'product' | 'fee' | 'gift_card' | 'package';
-  // Note: For imported items, itemId and staffId can be null/undefined.
   itemId?: string; 
   name: string;
   quantity: number;
@@ -14,8 +20,9 @@ interface ILineItem {
   finalPrice: number;
   membershipDiscount?: number;
   staffId?: mongoose.Schema.Types.ObjectId;
-  // This field will hold the staff name for imported invoices
   staffName?: string;
+  // --- CHANGE #1: ADD THE NEW FIELD TO THE INTERFACE ---
+  createdDocumentId?: mongoose.Schema.Types.ObjectId; 
 }
 
 export interface IInvoice extends Document {
@@ -23,9 +30,10 @@ export interface IInvoice extends Document {
   invoiceNumber: string;
   appointmentId?: mongoose.Schema.Types.ObjectId | null;
   customerId: mongoose.Schema.Types.ObjectId;
-  stylistId?: mongoose.Schema.Types.ObjectId; // Made optional for imported
-  billingStaffId?: mongoose.Schema.Types.ObjectId; // Made optional for imported
+  stylistId?: mongoose.Schema.Types.ObjectId;
+  billingStaffId?: mongoose.Schema.Types.ObjectId;
   lineItems: ILineItem[];
+  // ... rest of the interface fields
   serviceTotal: number;
   productTotal: number;
   subtotal: number;
@@ -57,63 +65,47 @@ export interface IInvoice extends Document {
 const lineItemSchema = new Schema<ILineItem>({
   tenantId: { type: Schema.Types.ObjectId, ref: 'Tenant', required: true },
   itemType: { type: String, enum: ['service', 'product', 'fee', 'gift_card', 'package'], required: true },
-  
-  // --- CHANGE #1: Make itemId conditionally required ---
   itemId: { 
     type: String,
-    // This field is required ONLY IF the parent invoice's isImported flag is NOT true.
-    required: function(this: any) { 
-      const parent = this.parent();
-      return !parent.isImported; 
-    }
+    required: function(this: any) { const parent = this.parent(); return !parent.isImported; }
   },
-  
   name: { type: String, required: true },
   quantity: { type: Number, required: true, default: 1 },
   unitPrice: { type: Number, required: true },
   membershipRate: { type: Number, sparse: true }, 
   finalPrice: { type: Number, required: true },
   membershipDiscount: { type: Number, default: 0 },
-  
-  // --- CHANGE #2: Make staffId conditionally required ---
   staffId: { 
     type: Schema.Types.ObjectId, 
     ref: 'User',
-    // Required only for non-imported invoices.
-    required: function(this: any) {
-      const parent = this.parent();
-      return !parent.isImported; 
-    }
+    required: function(this: any) { const parent = this.parent(); return !parent.isImported; }
   },
-
-  // --- NEW FIELD: Added to store the staff name for imported invoices ---
   staffName: { type: String },
+
+  // --- CHANGE #2: ADD THE NEW FIELD TO THE SCHEMA ---
+  // This field stores the ID of the actual CustomerPackage or GiftCard document that was created.
+  createdDocumentId: { type: Schema.Types.ObjectId, sparse: true },
 
 }, { _id: false });
 
 
 // --- MAIN SCHEMA for the entire invoice ---
 const invoiceSchema = new Schema<IInvoice>({
+  // ... all your existing invoice schema fields are correct ...
   tenantId: { type: Schema.Types.ObjectId, ref: 'Tenant', required: true, index: true },
   invoiceNumber: { type: String }, 
   appointmentId: { type: Schema.Types.ObjectId, ref: 'Appointment', required: false, index: true },
   customerId: { type: Schema.Types.ObjectId, ref: 'Customer', required: true, index: true },
-
-  // --- CHANGE #3: Make stylistId conditionally required ---
   stylistId: { 
     type: Schema.Types.ObjectId, 
     ref: 'Staff', 
-    // In the main document, `this` refers to the invoice itself.
     required: function(this: IInvoice) { return !this.isImported; }
   },
-  
-  // --- CHANGE #4: Make billingStaffId conditionally required ---
   billingStaffId: { 
     type: Schema.Types.ObjectId, 
     ref: 'User', 
     required: function(this: IInvoice) { return !this.isImported; }
   },
-
   lineItems: [lineItemSchema],
   serviceTotal: { type: Number, required: true, default: 0 },
   productTotal: { type: Number, required: true, default: 0 },
@@ -139,30 +131,87 @@ const invoiceSchema = new Schema<IInvoice>({
   notes: { type: String, trim: true },
   customerWasMember: { type: Boolean, default: false },
   membershipGrantedDuringBilling: { type: Boolean, default: false },
-  isImported: { 
-      type: Boolean, 
-      default: false 
-    },
+  isImported: { type: Boolean, default: false },
 }, { timestamps: true });
 
 
-// --- This part remains the same ---
 invoiceSchema.index({ tenantId: 1, invoiceNumber: 1 }, { unique: true, sparse: true });
 
 invoiceSchema.pre('save', async function(this: IInvoice, next) {
     if (this.isNew && !this.invoiceNumber) {
         const counterId = `invoice_counter_${this.tenantId.toString()}`;
-        
         const counter = await Counter.findByIdAndUpdate(
             counterId,
             { $inc: { seq: 1 } },
             { new: true, upsert: true }
         );
-        
         this.invoiceNumber = `INV-${String(counter.seq).padStart(6, '0')}`;
     }
     next();
 });
+
+// --- CHANGE #3: ADD THIS ENTIRE MIDDLEWARE BLOCK ---
+// This code runs automatically BEFORE an invoice is deleted.
+invoiceSchema.pre('deleteOne', { document: false, query: true }, async function(next) {
+  try {
+    const CustomerPackage = mongoose.model('CustomerPackage');
+    const GiftCard = mongoose.model('GiftCard');
+    const CustomerPackageLog = mongoose.model('CustomerPackageLog');
+    const GiftCardLog = mongoose.model('GiftCardLog');
+
+    const invoiceToDelete = await this.model.findOne(this.getFilter());
+    if (!invoiceToDelete) return next();
+    
+    // =======================================================================
+    // === THIS IS THE FIX: Access the session via `this.options.session` ===
+    const session = this.getOptions().session;
+    // =======================================================================
+
+    // Logic 1: Delete Packages/Gift Cards SOLD on this invoice
+    if (invoiceToDelete.lineItems && invoiceToDelete.lineItems.length > 0) {
+      for (const item of invoiceToDelete.lineItems) {
+        if (item.itemType === 'package' && item.createdDocumentId) {
+          await CustomerPackage.deleteOne({ _id: item.createdDocumentId }).session(session);
+        }
+        if (item.itemType === 'gift_card' && item.createdDocumentId) {
+          await GiftCard.deleteOne({ _id: item.createdDocumentId }).session(session);
+        }
+      }
+    }
+
+    // Logic 2: Reverse Gift Card PAYMENTS made on this invoice
+    if (invoiceToDelete.giftCardPayment?.cardId) {
+      await GiftCard.updateOne(
+        { _id: invoiceToDelete.giftCardPayment.cardId },
+        { $inc: { balance: invoiceToDelete.giftCardPayment.amount } },
+        { session }
+      );
+      await GiftCardLog.deleteMany({ invoiceId: invoiceToDelete._id }, { session });
+    }
+
+    // Logic 3: Reverse Package REDEMPTIONS
+    const packageLogs = await CustomerPackageLog.find({ invoiceId: invoiceToDelete._id }).session(session);
+    for (const log of packageLogs) {
+      await CustomerPackage.updateOne(
+        { _id: log.customerPackageId },
+        { $inc: { "remainingItems.$[item].remainingQuantity": log.quantityRedeemed } },
+        { 
+          arrayFilters: [{ "item.itemId": log.redeemedItemId }],
+          session
+        }
+      );
+    }
+    if (packageLogs.length > 0) {
+      await CustomerPackageLog.deleteMany({ invoiceId: invoiceToDelete._id }, { session });
+    }
+
+    next();
+  } catch (error: any) {
+    console.error("Error in Invoice pre-deleteOne hook:", error);
+    next(error);
+  }
+});
+
 
 const Invoice = models.Invoice || model<IInvoice>('Invoice', invoiceSchema);
 export default Invoice;

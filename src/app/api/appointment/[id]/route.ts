@@ -10,6 +10,14 @@ import { hasPermission, PERMISSIONS } from '@/lib/permissions';
 import { authOptions } from '@/lib/auth';
 import { getTenantIdOrBail } from '@/lib/tenant';
 import { decrypt } from '@/lib/crypto';
+import Invoice from '@/models/invoice'
+import mongoose from 'mongoose';
+import LoyaltyTransaction from '@/models/loyaltyTransaction';
+import CustomerPackage from '@/models/CustomerPackage';       // Correct: default export
+import { GiftCard } from '@/models/GiftCard';                   // Correct: named export
+import CustomerPackageLog from '@/models/CustomerPackageLog';       // Correct: default export
+import { GiftCardLog } from '@/models/GiftCardLog';             // <-- IMPORT for middleware
+
 
 // ===================================================================================
 //  GET: Handler to fetch a single appointment by its ID (with decryption)
@@ -208,29 +216,80 @@ export async function PUT(req: NextRequest, { params }: { params: { id: string }
 // ===================================================================================
 //  DELETE: Handler to delete an existing appointment (No changes needed)
 // ===================================================================================
-export async function DELETE(req: NextRequest, { params }: { params: { id:string } }) {
-    const tenantId = getTenantIdOrBail(req);
-    if (tenantId instanceof NextResponse) return tenantId;
-
+export async function DELETE(request: NextRequest, { params }: { params: { id: string } }) {
+  try {
+    const models = [CustomerPackage, GiftCard, CustomerPackageLog, GiftCardLog];
     const session = await getServerSession(authOptions);
-    if (!session || !hasPermission(session.user.role.permissions, PERMISSIONS.APPOINTMENTS_DELETE)) {
-        return NextResponse.json({ success: false, message: 'Unauthorized' }, { status: 401 });
+    if (!session || !session.user) {
+      return NextResponse.json({ message: 'Unauthorized' }, { status: 401 });
     }
+
+    // Permission check: Ensure the user has the right to delete.
+    if (!hasPermission(session.user.role.permissions, PERMISSIONS.APPOINTMENTS_DELETE)) {
+        return NextResponse.json({ message: 'Forbidden: You do not have permission to delete appointments.' }, { status: 403 });
+    }
+
+    const { id } = params;
+
+    // Validate the appointment ID format.
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+        return NextResponse.json({ message: 'Invalid Appointment ID format.' }, { status: 400 });
+    }
+
+    const tenantId = session.user.tenantId;
+    if (!tenantId) {
+      return NextResponse.json({ message: 'Tenant ID is missing from your session.' }, { status: 400 });
+    }
+
+    await connectToDatabase();
+
+    // Start a new database session for the transaction.
+    const dbSession = await mongoose.startSession();
+    dbSession.startTransaction();
 
     try {
-        await connectToDatabase();
-        const { id } = params;
+        // Step 1: Find the appointment document to be deleted.
+        // It's important to run this query within the transaction session.
+        const appointment = await Appointment.findOne({ _id: id, tenantId }).session(dbSession);
 
-        const deletedAppointment = await Appointment.findOneAndDelete({ _id: id, tenantId });
-
-        if (!deletedAppointment) {
-            return NextResponse.json({ success: false, message: "Appointment not found." }, { status: 404 });
+        if (!appointment) {
+            await dbSession.abortTransaction();
+            dbSession.endSession();
+            return NextResponse.json({ message: 'Appointment not found.' }, { status: 404 });
         }
+        await LoyaltyTransaction.deleteMany({ 
+            relatedAppointmentId: appointment._id, 
+            tenantId 
+        }).session(dbSession);
+        // Step 2: Check if there is a linked invoice and delete it.
+        // This also runs within the transaction session.
+        if (appointment.invoiceId) {
+            
+            await Invoice.deleteOne({ _id: appointment.invoiceId, tenantId }).session(dbSession);
+        }
+        
+        // Step 3: Delete the appointment document itself.
+        await Appointment.deleteOne({ _id: id, tenantId }).session(dbSession);
+        
+        // Step 4: If all previous steps succeeded, commit the transaction.
+        await dbSession.commitTransaction();
+        dbSession.endSession();
+        
+        return NextResponse.json({ 
+            success: true, 
+            message: 'Appointment and associated invoice were deleted successfully.' 
+        });
 
-        return NextResponse.json({ success: true, message: 'Appointment deleted successfully.' });
-
-    } catch (error: any) {
-        console.error("API Error deleting appointment:", error);
-        return NextResponse.json({ success: false, message: error.message }, { status: 500 });
+    } catch (error) {
+        // If any error occurred during the steps above, abort the entire transaction.
+        await dbSession.abortTransaction();
+        dbSession.endSession();
+        console.error('Transaction failed during appointment deletion:', error);
+        return NextResponse.json({ message: 'An internal error occurred. The deletion was rolled back to prevent data inconsistency.' }, { status: 500 });
     }
+
+  } catch (error) {
+    console.error('Error in DELETE /api/appointment/[id]:', error);
+    return NextResponse.json({ message: 'An unexpected server error occurred.' }, { status: 500 });
+  }
 }

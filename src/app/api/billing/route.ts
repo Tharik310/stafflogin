@@ -156,7 +156,6 @@ export async function POST(req: NextRequest) {
     dbSession.startTransaction();
     await connectToDatabase();
 
-    const lineItemsWithTenantId = items.map((item: any) => ({ ...item, tenantId: tenantId, }));
 
     const totalPaidByMethods = Object.values(paymentDetails).reduce((sum: number, amount: unknown) => sum + (Number(amount) || 0), 0);
     const giftCardAmountPaid = giftCardRedemption?.amount || 0;
@@ -213,6 +212,7 @@ export async function POST(req: NextRequest) {
       });
       await newCustomerPackage.save({ session: dbSession });
       newlySoldPackages.push(newCustomerPackage.toObject());
+      packageItem.createdDocumentId = newCustomerPackage._id;
     }
     
     const appointment = await Appointment.findOne({ _id: appointmentId, tenantId }).populate('serviceIds').session(dbSession) as (IAppointment & Document) | null;
@@ -301,6 +301,7 @@ export async function POST(req: NextRequest) {
     // =========================================================================
     // === END: INVENTORY LOGIC MODIFICATION (THE FIX) =========================
     // =========================================================================
+    const lineItemsWithTenantId = items.map((item: any) => ({ ...item, tenantId: tenantId, }));
     
     const invoice = new Invoice({ tenantId, appointmentId, customerId, stylistId, billingStaffId, lineItems: lineItemsWithTenantId, serviceTotal, productTotal, subtotal, membershipDiscount, grandTotal, paymentDetails, notes, customerWasMember, membershipGrantedDuringBilling, paymentStatus: 'Paid', manualDiscount: { type: manualDiscountType || null, value: manualDiscountValue || 0, appliedAmount: finalManualDiscountApplied || 0 }, giftCardPayment: giftCardRedemption ? { cardId: giftCardRedemption.cardId, amount: giftCardRedemption.amount } : undefined });
     await invoice.save({ session: dbSession });
@@ -333,7 +334,7 @@ export async function POST(req: NextRequest) {
     await Appointment.updateOne({ _id: appointmentId, tenantId }, { amount: subtotal, membershipDiscount, finalAmount: grandTotal, paymentDetails, billingStaffId, invoiceId: invoice._id, status: 'Paid', }, { session: dbSession });
 
     const loyaltySettingDoc = await Setting.findOne({ key: 'loyalty', tenantId }).session(dbSession);
-    if (loyaltySettingDoc?.value && grandTotal > 0) { const { rupeesForPoints, pointsAwarded: awarded } = loyaltySettingDoc.value; if (rupeesForPoints > 0 && awarded > 0) { pointsEarned = Math.floor(grandTotal / rupeesForPoints) * awarded; if (pointsEarned > 0) { await LoyaltyTransaction.create([{ tenantId, customerId, points: pointsEarned, type: 'Credit', description: `Earned from an invoice`, reason: `Invoice`, transactionDate: new Date(), }], { session: dbSession, ordered: true }); } } }
+    if (loyaltySettingDoc?.value && grandTotal > 0) { const { rupeesForPoints, pointsAwarded: awarded } = loyaltySettingDoc.value; if (rupeesForPoints > 0 && awarded > 0) { pointsEarned = Math.floor(grandTotal / rupeesForPoints) * awarded; if (pointsEarned > 0) { await LoyaltyTransaction.create([{ tenantId, customerId, points: pointsEarned, type: 'Credit', description: `Earned from an invoice`, reason: `Invoice`, relatedAppointmentId:appointmentId ,transactionDate: new Date(), }], { session: dbSession, ordered: true }); } } }
 
     if (stylistId) { await Stylist.updateOne({ _id: stylistId, tenantId }, { isAvailable: true, currentAppointmentId: null, lastAvailabilityChange: new Date(), }, { session: dbSession }); }
 

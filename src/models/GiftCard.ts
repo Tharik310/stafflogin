@@ -69,5 +69,7 @@ const GiftCardSchema: Schema = new Schema({
   }
 }, { timestamps: true });
 
+console.log('--- 1. REGISTERING GiftCard MODEL ---');
+
 export const GiftCard: Model<IGiftCard> = 
   mongoose.models.GiftCard || mongoose.model<IGiftCard>('GiftCard', GiftCardSchema);

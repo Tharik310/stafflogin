@@ -10,7 +10,8 @@ import {
   PhoneIcon,
   EnvelopeIcon,
   UserIcon,
-  CreditCardIcon
+  CreditCardIcon,
+  CakeIcon, // <-- 1. IMPORT NEW ICON
 } from '@heroicons/react/24/outline';
 import { getSession } from 'next-auth/react';
 import CustomerGiftCardList from './CustomerGiftCardList';
@@ -121,7 +122,6 @@ const CrmCustomerDetailPanel: React.FC<CrmCustomerDetailPanelProps> = ({
   
   const formatGender = (gender?: string) => { if (!gender || gender.toLowerCase() === 'other') { return 'Not Specified'; } return gender.charAt(0).toUpperCase() + gender.slice(1); };
 
-  // --- ADDED HELPER FUNCTION ---
   const getPaymentMethod = (details: ImportedInvoice['paymentDetails']) => {
     if (!details) return "N/A";
     if (details.card > 0) return "Card";
@@ -148,7 +148,7 @@ const CrmCustomerDetailPanel: React.FC<CrmCustomerDetailPanelProps> = ({
           <div>
             <h3 className="text-xl font-bold text-gray-900 leading-tight">{customer!.name}</h3>
             <div className="mt-2">
-              {customer!.currentMembership ? ( <span className="px-2 py-0.5 inline-flex text-xs font-semibold rounded-full bg-yellow-100 text-yellow-800 items-center gap-1"><SparklesIcon className="w-3.5 h-3.5" />Member</span> ) : ( <span className="px-2 py-0.5 inline-flex text-xs font-semibold rounded-full bg-gray-200 text-gray-700">Not a Member</span> )}
+              {customer!.isMembership ? ( <span className="px-2 py-0.5 inline-flex text-xs font-semibold rounded-full bg-yellow-100 text-yellow-800 items-center gap-1"><SparklesIcon className="w-3.5 h-3.5" />Member</span> ) : ( <span className="px-2 py-0.5 inline-flex text-xs font-semibold rounded-full bg-gray-200 text-gray-700">Not a Member</span> )}
             </div>
           </div>
           <button onClick={onClose} className="p-1 text-gray-400 hover:text-gray-600 rounded-full ml-4 flex-shrink-0"><XMarkIcon className="w-6 h-6" /></button>
@@ -168,11 +168,26 @@ const CrmCustomerDetailPanel: React.FC<CrmCustomerDetailPanelProps> = ({
         <div className="space-y-3">
             <div className="flex items-center gap-3 text-sm"><span className="font-medium text-gray-600 w-24">Activity Status:</span>{customer!.status && (<span className={`px-2 py-0.5 inline-flex text-xs leading-5 font-semibold rounded-full ${customer!.status === 'Active' ? 'bg-green-100 text-green-800' : customer!.status === 'Inactive' ? 'bg-red-100 text-red-800' : 'bg-blue-100 text-blue-800'}`}>{customer!.status}</span>)}</div>
             <div className="flex items-center gap-3 text-sm"><span className="font-medium text-gray-600 w-24">Gender:</span><span className="text-gray-800">{formatGender(customer!.gender)}</span></div>
+            {/* --- 2. ADDED DOB DISPLAY --- */}
+            {customer!.dob && (
+              <div className="flex items-center gap-3 text-sm">
+                <span className="font-medium text-gray-600 w-20">Birthday:</span>
+                <span className="text-gray-800">{formatDate(customer!.dob)}</span>
+              </div>
+            )}
             <div className="flex items-center gap-3 text-sm"><span className="font-medium text-gray-600 w-24">Loyalty Points:</span><span className="font-bold text-lg text-indigo-600">{customer!.loyaltyPoints ?? 0}</span></div>
         </div>
+
+        {/* --- 3. ADDED SURVEY DISPLAY --- */}
+        {customer!.survey && (
+          <div className="pt-4 border-t">
+            <h4 className="text-sm font-semibold text-gray-700 mb-1">How they heard about us?</h4>
+            <p className="text-sm text-gray-800 bg-gray-50 p-2 rounded-md italic">"{customer!.survey}"</p>
+          </div>
+        )}
         
         {/* Membership Actions */}
-        {!customer!.currentMembership && (
+        {!customer!.isMembership && (
           <div className="pt-4 border-t">
             {!showBarcodeInput ? ( <button onClick={() => setShowBarcodeInput(true)} className="w-full text-center py-2.5 px-4 text-sm font-medium text-white bg-indigo-600 rounded-lg hover:bg-indigo-700 transition-colors">+ Grant Membership</button> ) : (
               <div className="space-y-4 p-4 bg-gray-50 rounded-lg border">
@@ -214,7 +229,6 @@ const CrmCustomerDetailPanel: React.FC<CrmCustomerDetailPanelProps> = ({
           </div>
         </div>
         
-        {/* --- FULLY UPDATED JSX SECTION --- */}
         <div>
           <h4 className="text-base font-semibold text-gray-800 mb-3 border-t pt-4">Imported Transaction History</h4>
           <div className="space-y-3 max-h-[50vh] overflow-y-auto pr-2">
@@ -230,7 +244,7 @@ const CrmCustomerDetailPanel: React.FC<CrmCustomerDetailPanelProps> = ({
                     <div className="flex items-center justify-between text-xs text-gray-600 mt-1">
                         {invoice.stylistId?.name ? (
                            <span className="flex items-center gap-1.5"><UserIcon className="w-3.5 h-3.5" /> with {invoice.stylistId.name}</span>
-                        ) : <span></span> /* Empty span to maintain spacing */}
+                        ) : <span></span>}
                         <span className="flex items-center gap-1.5"><CreditCardIcon className="w-3.5 h-3.5" /> Paid by {getPaymentMethod(invoice.paymentDetails)}</span>
                     </div>
                     {invoice.invoiceNumber && (

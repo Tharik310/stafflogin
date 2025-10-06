@@ -160,7 +160,7 @@ export default function InventoryCheckerPage() {
         if (!res.ok) throw new Error('Network response was not ok');
         const data = await res.json();
         if (data.success) {
-          setProducts(data.data);
+          setProducts(data.products);
           setPagination(data.pagination);
         } else {
           toast.error(data.message || "Failed to load products.");

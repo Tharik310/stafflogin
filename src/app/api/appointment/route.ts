@@ -22,6 +22,7 @@ import { createBlindIndex, generateNgrams } from '@/lib/search-indexing';
 import CustomerPackage from '@/models/CustomerPackage';
 import DayEndReport from '@/models/DayEndReport';
 
+
 // ===================================================================================
 //  GET: Handler (No Changes Needed)
 // ===================================================================================
@@ -37,9 +38,13 @@ export async function GET(req: NextRequest) {
 
     await connectToDatabase();
     
+    // Ensure models are registered
+    const models = [Appointment, Customer, Staff, Invoice, DayEndReport, ServiceItem];
+
     const { searchParams } = new URL(req.url);
     const page = parseInt(searchParams.get('page') || '1', 10);
     const limit = parseInt(searchParams.get('limit') || '10', 10);
+    // ... (rest of your search param logic is correct)
     const statusFilter = searchParams.get('status');
     const searchQuery = searchParams.get('search');
     const startDate = searchParams.get('startDate');
@@ -61,65 +66,41 @@ export async function GET(req: NextRequest) {
         }
         if (endDate) {
             const endOfDay = new Date(endDate);
-            endOfDay.setDate(endOfDay.getDate() + 1);
-            endOfDay.setUTCHours(0, 0, 0, 0);
-            matchStage.appointmentDateTime.$lt = endOfDay;
+            endOfDay.setUTCHours(23, 59, 59, 999);
+            matchStage.appointmentDateTime.$lte = endOfDay;
         }
     }
 
-    if (searchQuery) {
+    if (searchQuery) { // Your search logic is fine, keeping it as is
         const searchStr = searchQuery.trim();
         const finalSearchOrConditions = [];
-
         let customerFindConditions: any = { tenantId };
         const isNumeric = /^\d+$/.test(searchStr);
-        if (isNumeric) {
-            customerFindConditions.phoneSearchIndex = createBlindIndex(searchStr);
-        } else {
-            customerFindConditions.searchableName = { $regex: searchStr, $options: 'i' };
-        }
+        if (isNumeric) { customerFindConditions.phoneSearchIndex = createBlindIndex(searchStr); } else { customerFindConditions.searchableName = { $regex: searchStr, $options: 'i' }; }
         const matchingCustomers = await Customer.find(customerFindConditions).select('_id').lean();
         const customerIds = matchingCustomers.map(c => c._id);
-        if (customerIds.length > 0) {
-            finalSearchOrConditions.push({ customerId: { $in: customerIds } });
-        }
-        
+        if (customerIds.length > 0) { finalSearchOrConditions.push({ customerId: { $in: customerIds } }); }
         const stylistQuery = { name: { $regex: searchStr, $options: 'i' }, tenantId };
         const matchingStylists = await Staff.find(stylistQuery).select('_id').lean();
         const stylistIds = matchingStylists.map(s => s._id);
-        if (stylistIds.length > 0) {
-            finalSearchOrConditions.push({ stylistId: { $in: stylistIds } });
-        }
-
-        const matchingInvoices = await Invoice.find({
-            invoiceNumber: { $regex: `^${searchStr}`, $options: 'i' },
-            tenantId
-        }).select('_id').lean();
+        if (stylistIds.length > 0) { finalSearchOrConditions.push({ stylistId: { $in: stylistIds } }); }
+        const matchingInvoices = await Invoice.find({ invoiceNumber: { $regex: `^${searchStr}`, $options: 'i' }, tenantId }).select('_id').lean();
         const invoiceIds = matchingInvoices.map(inv => inv._id);
-        if (invoiceIds.length > 0) {
-            finalSearchOrConditions.push({ invoiceId: { $in: invoiceIds } });
-        }
-
-        if (finalSearchOrConditions.length > 0) {
-            matchStage.$or = finalSearchOrConditions;
-        } else {
-            matchStage._id = new mongoose.Types.ObjectId(); 
-        }
+        if (invoiceIds.length > 0) { finalSearchOrConditions.push({ invoiceId: { $in: invoiceIds } }); }
+        if (finalSearchOrConditions.length > 0) { matchStage.$or = finalSearchOrConditions; } else { matchStage._id = new mongoose.Types.ObjectId(); }
     }
-    const latestCompletedReport = await DayEndReport.findOne({
-        tenantId: tenantId,
-        isCompleted: true
-    }).sort({ closingDate: -1 }).select('closingDate').lean();
-     const latestClosingDate = latestCompletedReport ? latestCompletedReport.closingDate : null;
+
+    const latestCompletedReport = await DayEndReport.findOne({ tenantId: tenantId, isCompleted: true }).sort({ closingDate: -1 }).select('closingDate').lean();
+    const latestClosingDate = latestCompletedReport ? latestCompletedReport.closingDate : null;
     
     const [appointments, totalAppointmentsResult] = await Promise.all([
       Appointment.find(matchStage)
-        .populate({ path: 'customerId' })
-        .populate({ path: 'stylistId', select: 'name' })
-        .populate({ path: 'serviceIds', select: 'name price duration membershipRate' })
-        .populate({ path: 'productIds', select: 'name price' })
-        .populate({ path: 'billingStaffId', select: 'name' })
-        .populate({  path: 'invoiceId', select: 'invoiceNumber'})
+        .populate('customerId', 'name phoneNumber isMembership')
+        .populate('stylistId', 'name')
+        .populate('serviceIds', 'name price duration') // Keep this for non-paid appointments
+        .populate('productIds', 'name price')       // Keep this for non-paid appointments
+        .populate('billingStaffId', 'name')
+        .populate('invoiceId', 'invoiceNumber')
         .sort({ appointmentDateTime: -1 })
         .skip(skip)
         .limit(limit)
@@ -129,55 +110,74 @@ export async function GET(req: NextRequest) {
     
     const totalPages = Math.ceil(totalAppointmentsResult / limit);
     
-    const formattedAppointments = appointments.map(apt => {
-      let isLocked = false;
+    const processedAppointments = await Promise.all(appointments.map(async (apt) => {
+        let isLocked = false;
         if (latestClosingDate) {
-            // Normalize dates to the start of the day for an accurate comparison
             const appointmentDate = new Date(apt.appointmentDateTime || apt.createdAt);
             appointmentDate.setHours(0, 0, 0, 0);
-
             const closingDate = new Date(latestClosingDate);
             closingDate.setHours(0, 0, 0, 0);
-
-            // If the appointment date is on or before the closing date, it's locked.
             if (appointmentDate <= closingDate) {
                 isLocked = true;
             }
-        }
-        let finalDateTime;
-        if (apt.appointmentDateTime && apt.appointmentDateTime instanceof Date) {
-            finalDateTime = apt.appointmentDateTime;
-        } else if ((apt as any).date && (apt as any).time) {
-            const dateStr = (apt as any).date instanceof Date ? (apt as any).date.toISOString().split('T')[0] : (apt as any).date;
-            finalDateTime = new Date(`${dateStr}T${(apt as any).time}:00.000Z`);
-        } else {
-            finalDateTime = apt.createdAt || new Date();
         }
 
         const customerData = apt.customerId as any;
         let decryptedCustomerName = 'Decryption Error';
         let decryptedPhoneNumber = '';
-
         if (customerData) {
-            try {
-                decryptedCustomerName = customerData.name ? decrypt(customerData.name) : 'Unknown Client';
-            } catch (e) {
-                console.error(`Failed to decrypt name for customer ${customerData._id} on appointment ${apt._id}`);
-            }
-            try {
-                decryptedPhoneNumber = customerData.phoneNumber ? decrypt(customerData.phoneNumber) : '';
-            } catch (e) {
-                console.error(`Failed to decrypt phone for customer ${customerData._id} on appointment ${apt._id}`);
+            try { decryptedCustomerName = customerData.name ? decrypt(customerData.name) : 'Unknown Client'; } catch (e) { console.error(`Failed to decrypt name for customer ${customerData._id}`); }
+            try { decryptedPhoneNumber = customerData.phoneNumber ? decrypt(customerData.phoneNumber) : ''; } catch (e) { console.error(`Failed to decrypt phone for customer ${customerData._id}`); }
+        }
+
+        let billedStylistNames: string[] = [];
+        // --- THIS IS THE NEW LOGIC ---
+        let finalServiceIds: any[] = apt.serviceIds || []; 
+        let finalProductIds: any[] = apt.productIds || [];
+
+        if (apt.status === 'Paid' && apt.invoiceId) {
+            const invoice = await Invoice.findById((apt.invoiceId as any)._id)
+                .populate({
+                    path: 'lineItems.staffId',
+                    select: 'name',
+                    model: 'Staff'
+                })
+                .lean();
+
+            if (invoice && invoice.lineItems) {
+                const stylistNames = new Set<string>();
+                const serviceItemsFromInvoice: any[] = [];
+                const productItemsFromInvoice: any[] = [];
+
+                invoice.lineItems.forEach(item => {
+                    if (item.staffId && (item.staffId as any).name) {
+                        stylistNames.add((item.staffId as any).name);
+                    }
+                    // Reconstruct the service/product list from the invoice
+                    if (item.itemType === 'service') {
+                        serviceItemsFromInvoice.push({ _id: item.itemId, name: item.name, price: item.finalPrice });
+                    }
+                    if (item.itemType === 'product') {
+                        productItemsFromInvoice.push({ _id: item.itemId, name: item.name, price: item.finalPrice });
+                    }
+                });
+
+                billedStylistNames = Array.from(stylistNames);
+                // Overwrite the service/product lists with the ones from the invoice
+                finalServiceIds = serviceItemsFromInvoice;
+                finalProductIds = productItemsFromInvoice;
             }
         }
-        
+
        return {
               ...apt,
               id: apt._id.toString(),
-              appointmentDateTime: finalDateTime.toISOString(),
-              createdAt: (apt.createdAt || finalDateTime).toISOString(),
+              serviceIds: finalServiceIds, // Use the final list
+              productIds: finalProductIds, // Use the final list
+              appointmentDateTime: (apt.appointmentDateTime || apt.createdAt).toISOString(),
+              createdAt: (apt.createdAt || new Date()).toISOString(),
               isLocked: isLocked,
-              redeemedItems: apt.redeemedItems, 
+              billedStylistNames: billedStylistNames,
               customerId: {
                 _id: customerData?._id,
                 name: decryptedCustomerName,
@@ -185,11 +185,11 @@ export async function GET(req: NextRequest) {
                 isMembership: customerData?.isMembership || false 
               }
             };
-    });
+    }));
 
     return NextResponse.json({
       success: true,
-      appointments: formattedAppointments,
+      appointments: processedAppointments,
       pagination: { totalAppointments: totalAppointmentsResult, totalPages, currentPage: page }
     });
 
@@ -198,6 +198,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ success: false, message: "Failed to fetch appointments." }, { status: 500 });
   }
 }
+
 
 // ===================================================================================
 //  POST: Handler (✅ CORRECTED: Inventory logic removed)
@@ -214,23 +215,24 @@ export async function POST(req: NextRequest) {
     await connectToDatabase();
     const body = await req.json();
 
-    // ✅ STEP 1: Destructure the new payload from the updated frontend.
-    // We now expect 'appointmentDateTime' instead of separate 'date' and 'time'.
     const { 
       customerName, phoneNumber, email, dob, survey, gender,
       notes, 
-      status, // This will be 'Appointment' or 'Waiting for Service'
+      status,
       appointmentType,
-      appointmentDateTime, // This is the new, single, required field (as an ISO string)
+      appointmentDateTime,
       serviceAssignments,
       productAssignments,
       redeemedItems,
     } = body;
 
-    // ✅ STEP 2: Update validation to use the new 'appointmentDateTime' field.
-    if (!phoneNumber || !customerName || !appointmentDateTime || !status || !serviceAssignments || !Array.isArray(serviceAssignments) || serviceAssignments.length === 0) {
+    // ✅ CORRECTED STEP 1: Update validation to require at least one service OR product.
+    if (
+        !phoneNumber || !customerName || !appointmentDateTime || !status ||
+        (!serviceAssignments?.length && !productAssignments?.length) 
+    ) {
       await session.abortTransaction();
-      return NextResponse.json({ success: false, message: "Missing required fields (customer info, datetime, status, or services)." }, { status: 400 });
+      return NextResponse.json({ success: false, message: "Missing required fields. An appointment must include at least one service or product." }, { status: 400 });
     }
 
     const normalizedPhone = String(phoneNumber).replace(/\D/g, '');
@@ -264,23 +266,27 @@ export async function POST(req: NextRequest) {
         if (!itemInPkg || itemInPkg.remainingQuantity < 1) throw new Error(`Item ${redeemedItemId} is not available for redemption.`);
       }
     }
-
-    const allServiceIdsWithDuplicates = serviceAssignments.map((a: any) => a.serviceId);
-    const allProductIds = (productAssignments || []).map((p: any) => p.productId);
     
-    const uniqueServiceIds = [...new Set(allServiceIdsWithDuplicates)];
-    const primaryStylistId = serviceAssignments[0].stylistId;
+    // ✅ CORRECTED STEP 2: Handle services and stylist assignment conditionally.
+    let allServiceIdsWithDuplicates: string[] = [];
+    let fullServiceDetailsList: any[] = [];
+    let totalEstimatedDuration = 0;
+    const primaryStylistId = serviceAssignments?.length > 0 ? serviceAssignments[0].stylistId : null;
 
-    const foundServicesFromDB = await ServiceItem.find({ _id: { $in: uniqueServiceIds }, tenantId }).lean();
+    if (serviceAssignments && serviceAssignments.length > 0) {
+        allServiceIdsWithDuplicates = serviceAssignments.map((a: any) => a.serviceId);
+        const uniqueServiceIds = [...new Set(allServiceIdsWithDuplicates)];
 
-    if (foundServicesFromDB.length !== uniqueServiceIds.length) {
-        throw new Error("One or more selected services could not be found. They may have been recently deleted.");
+        const foundServicesFromDB = await ServiceItem.find({ _id: { $in: uniqueServiceIds }, tenantId }).lean();
+        if (foundServicesFromDB.length !== uniqueServiceIds.length) {
+            throw new Error("One or more selected services could not be found. They may have been recently deleted.");
+        }
+        const serviceDetailsMap = new Map(foundServicesFromDB.map(service => [service._id.toString(), service]));
+        fullServiceDetailsList = allServiceIdsWithDuplicates.map(id => serviceDetailsMap.get(id)!);
+        totalEstimatedDuration = fullServiceDetailsList.reduce((sum, service) => sum + (service.duration || 0), 0);
     }
-
-    const serviceDetailsMap = new Map(foundServicesFromDB.map(service => [service._id.toString(), service]));
-    const fullServiceDetailsList = allServiceIdsWithDuplicates.map(id => serviceDetailsMap.get(id)!);
-
-    const totalEstimatedDuration = fullServiceDetailsList.reduce((sum, service) => sum + (service.duration || 0), 0);
+    
+    const allProductIds = (productAssignments || []).map((p: any) => p.productId);
     
     const tempAppointmentForCalc = new Appointment({
       customerId: customerDoc!._id,
@@ -293,19 +299,18 @@ export async function POST(req: NextRequest) {
     const newAppointmentData = {
       tenantId: tenantId,
       customerId: customerDoc!._id,
-      stylistId: primaryStylistId,
+      stylistId: primaryStylistId, // Will be null if no services are assigned
       serviceIds: allServiceIdsWithDuplicates,
       productIds: allProductIds,
       notes,
-      status, // Correctly saves 'Appointment' or 'Waiting for Service'
-      appointmentType, // Correctly saves 'Online' or 'Offline'
+      status,
+      appointmentType,
       estimatedDuration: totalEstimatedDuration,
-      // ✅ STEP 3: Use the 'appointmentDateTime' field directly. Mongoose will convert the ISO string to a Date object.
       appointmentDateTime: new Date(appointmentDateTime),
       finalAmount: grandTotal,
       amount: grandTotal + membershipSavings,
       membershipDiscount: membershipSavings,
-      checkInTime: status === 'Checked-In' ? new Date() : undefined, // Preserved for any legacy check-ins, but won't trigger for "Waiting for Service"
+      checkInTime: status === 'Checked-In' ? new Date() : undefined,
       redeemedItems: redeemedItems,
     };
 
@@ -315,15 +320,19 @@ export async function POST(req: NextRequest) {
       throw new Error("Failed to create the appointment record in the database.");
     }
     
-    await Staff.updateOne({ _id: primaryStylistId }, { isAvailable: false }, { session });
+    // ✅ CORRECTED STEP 3: Only update staff status if a stylist was actually assigned.
+    if (primaryStylistId) {
+      await Staff.updateOne({ _id: primaryStylistId }, { isAvailable: false }, { session });
+    }
 
     await session.commitTransaction();
     
     try {
-      const stylist = await Staff.findById(primaryStylistId).select('name').lean();
-      const servicesText = fullServiceDetailsList.map(s => s.name).join(', ');
+      const stylist = primaryStylistId ? await Staff.findById(primaryStylistId).select('name').lean() : null;
+      const itemsText = fullServiceDetailsList.length > 0 
+        ? fullServiceDetailsList.map(s => s.name).join(', ')
+        : 'your selected items';
       
-      // ✅ STEP 4: Format date and time for notifications from the new single field.
       const notificationDate = new Date(appointmentDateTime);
       const appointmentDateFormatted = notificationDate.toLocaleDateString('en-GB', { day: 'numeric', month: 'long' });
       const appointmentTimeFormatted = notificationDate.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true });
@@ -333,12 +342,11 @@ export async function POST(req: NextRequest) {
         customerName: customerName.trim(),
         appointmentDate: appointmentDateFormatted,
         appointmentTime: appointmentTimeFormatted,
-        services: servicesText,
+        services: itemsText, // Updated to be generic
         stylistName: stylist?.name || 'Our Team',
       });
     } catch (whatsappError: any) {
       console.error('Failed to send WhatsApp appointment notification:', whatsappError);
-      // We don't abort the transaction if only the notification fails.
     }
     
     return NextResponse.json({ 

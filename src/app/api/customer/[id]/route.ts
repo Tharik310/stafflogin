@@ -22,6 +22,8 @@ interface LeanCustomer {
   email?: string;
   phoneNumber: string;
   gender?: string;
+  dob?: Date; 
+  survey?: string;
   isActive: boolean;
   isMembership: boolean;
   membershipBarcode?: string;
@@ -128,6 +130,8 @@ export async function GET(req: Request, { params }: { params: { id: string } }) 
       email: decryptedEmail,
       phoneNumber: decryptedPhoneNumber,
       gender: customer.gender,
+      dob: customer.dob, // <-- FIX: Pass the date object directly
+      survey: customer.survey, // 
       isMember: customer.isMembership,
       membershipBarcode: customer.membershipBarcode,
       membershipDetails: customer.isMembership ? { planName: 'Member', status: 'Active' } : null,
