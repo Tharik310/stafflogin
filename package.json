@@ -38,7 +38,7 @@
     "file-saver": "^2.0.5",
     "formidable": "^3.5.4",
     "formidable-serverless": "^1.1.1",
-    "framer-motion": "^12.23.12",
+    "framer-motion": "^12.23.22",
     "jsonwebtoken": "^9.0.2",
     "jspdf": "^3.0.2",
     "jspdf-autotable": "^5.0.2",

@@ -1,4 +1,4 @@
-// /app/(auth)/login/page.tsx - FINAL COMPLETE VERSION
+// /app/(public)/login/page.tsx - FINAL INTEGRATED VERSION
 'use client';
 
 import { useState, useEffect, Suspense, FormEvent } from 'react';
@@ -10,19 +10,22 @@ import Image from 'next/image';
 
 export const dynamic = 'force-dynamic';
 
-// Define animation variants for cleaner code
+// --- NO CHANGES NEEDED IN THIS SECTION ---
 const inputVariants = {
   hidden: { opacity: 0, y: 20 },
   visible: { opacity: 1, y: 0, transition: { duration: 0.3 } },
   exit: { opacity: 0, y: -20, transition: { duration: 0.2 } },
 };
-
 const errorVariants = {
     hidden: { opacity: 0, y: -10, height: 0 },
     visible: { opacity: 1, y: 0, height: 'auto', transition: { duration: 0.3 } },
     exit: { opacity: 0, y: -10, height: 0, transition: { duration: 0.2 } },
 };
+// --- END OF UNCHANGED SECTION ---
 
+
+// --- YOUR UNIFIED LOGIN FORM COMPONENT ---
+// --- NO CHANGES ARE NEEDED HERE AT ALL ---
 function UnifiedLoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -93,10 +96,7 @@ function UnifiedLoginForm() {
 
   return (
     <>
-      {/* --- FINAL FIX START --- */}
-      {/* This is the robust, bug-free implementation of the animated slider. */}
       <div className="flex w-full items-center justify-center rounded-xl bg-slate-200 p-1">
-        {/* Admin Button */}
         <button
           onClick={() => handleModeChange('admin')}
           className={`relative w-full rounded-lg px-4 py-2 text-sm transition-colors ${
@@ -112,11 +112,7 @@ function UnifiedLoginForm() {
           )}
           <span className="relative z-10 font-semibold">Admin / Manager</span>
         </button>
-        
-        {/* The Separator Line */}
         <div className="h-5 w-px bg-slate-300 mx-1" />
-
-        {/* Staff Button */}
         <button
           onClick={() => handleModeChange('staff')}
           className={`relative w-full rounded-lg px-4 py-2 text-sm transition-colors ${
@@ -133,8 +129,6 @@ function UnifiedLoginForm() {
           <span className="relative z-10 font-semibold">Staff</span>
         </button>
       </div>
-      {/* --- FINAL FIX END --- */}
-
       <form className="mt-8 space-y-6" onSubmit={handleSubmit}>
         <AnimatePresence>
           {error && (
@@ -149,7 +143,6 @@ function UnifiedLoginForm() {
             </motion.div>
           )}
         </AnimatePresence>
-        
         <div className="space-y-4">
           <div>
             <label htmlFor="salonId" className="block text-sm font-medium text-gray-700">Salon ID</label>
@@ -166,7 +159,6 @@ function UnifiedLoginForm() {
             </div>
              {isSubdomainDetected && <p className="text-xs text-gray-500 mt-1">Salon ID is detected from the URL.</p>}
           </div>
-
           <AnimatePresence mode="wait">
             {loginMode === 'admin' ? (
               <motion.div key="admin-email" variants={inputVariants} initial="hidden" animate="visible" exit="exit">
@@ -186,7 +178,6 @@ function UnifiedLoginForm() {
               </motion.div>
             )}
           </AnimatePresence>
-
           <div>
             <label htmlFor="password" className="block text-sm font-medium text-gray-700">Password</label>
             <div className="relative mt-1">
@@ -214,18 +205,22 @@ function UnifiedLoginForm() {
   );
 }
 
+
+// --- THIS IS THE ONLY PART THAT HAS CHANGED ---
 export default function LoginPage() {
   return (
-    <div className="relative min-h-screen w-full flex justify-center items-center bg-gray-100 overflow-hidden p-4">
+    // We replace the `min-h-screen` and background styles with simple padding.
+    // This makes the component a "section" of the page, not the whole page.
+    <div className="relative w-full flex justify-center items-center overflow-hidden p-4 py-16 sm:py-24">
       
-      {/* Abstract Background Shapes */}
+      {/* Your awesome abstract background shapes are preserved */}
       <div className="absolute inset-0 w-full h-full z-0">
         <div className="absolute -top-40 -left-40 w-96 h-96 bg-gradient-to-r from-violet-300 to-indigo-300 rounded-full mix-blend-multiply filter blur-3xl opacity-50 animate-blob"></div>
         <div className="absolute -bottom-40 -right-20 w-96 h-96 bg-gradient-to-r from-purple-300 to-pink-300 rounded-full mix-blend-multiply filter blur-3xl opacity-50 animate-blob animation-delay-2000"></div>
         <div className="absolute -bottom-20 -left-20 w-72 h-72 bg-gradient-to-r from-sky-300 to-cyan-300 rounded-full mix-blend-multiply filter blur-3xl opacity-40 animate-blob animation-delay-4000"></div>
       </div>
 
-      {/* The Login Form Content (sits on top of the background) */}
+      {/* The Login Form Content itself is completely unchanged */}
       <div className="relative z-10 w-full max-w-md">
         <motion.div
           initial={{ opacity: 0, y: -20, scale: 0.95 }}
@@ -238,9 +233,9 @@ export default function LoginPage() {
               <Image
                 src="/salon-capp-logo.png"
                 alt="Salon Capp Logo"
-                width={150} // You can adjust the size here
-                height={200} // You can adjust the size here
-                priority // Helps load the logo faster
+                width={150}
+                height={200}
+                priority
               />
             </div>
             <h2 className="mt- text-2xl sm:text-3xl font-extrabold text-gray-900">
@@ -251,7 +246,6 @@ export default function LoginPage() {
             </p>
           </div>
 
-          {/* Glassmorphism Card */}
           <div className="bg-white/70 backdrop-blur-xl p-6 sm:p-8 shadow-2xl rounded-2xl border border-white/20">
             <Suspense fallback={<div className="text-center text-gray-500">Loading Form...</div>}>
               <UnifiedLoginForm />
